@@ -1,6 +1,7 @@
-﻿streamlit
+streamlit
 pandas
 altair
 matplotlib
 python-docx
 pillow
+scikit-learn

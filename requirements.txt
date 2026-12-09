@@ -1,0 +1,6 @@
+﻿streamlit
+pandas
+altair
+matplotlib
+python-docx
+pillow

@@ -2,11 +2,7 @@ import datetime as dt
 import hmac
 import io
 import os
-import random
-import smtplib
-import ssl
 import time
-from email.message import EmailMessage
 import pandas as pd
 import streamlit as st
 import modelo, extras
@@ -24,146 +20,26 @@ st.set_page_config(
 )
 
 
-def _enviar_codigo_correo(correo_destino: str, codigo: str) -> tuple[bool, str]:
-    smtp_cfg = st.secrets.get("smtp", {}) if hasattr(st, "secrets") else {}
-    host = str(smtp_cfg.get("host", "")).strip()
-    port = int(smtp_cfg.get("port", 465))
-    smtp_user = str(smtp_cfg.get("usuario", "")).strip()
-    smtp_pass = str(smtp_cfg.get("password", "")).strip()
-    remitente = str(smtp_cfg.get("remitente", smtp_user)).strip()
-
-    if not host or not smtp_user or not smtp_pass or not remitente:
-        return False, (
-            "No está configurado el bloque [smtp] en Secrets. "
-            f"Código generado para pruebas locales: **{codigo}**"
-        )
-
-    msg = EmailMessage()
-    msg["Subject"] = "Código de restablecimiento de contraseña — STC Metro"
-    msg["From"] = remitente
-    msg["To"] = correo_destino
-    msg.set_content(
-        f"Solicitaste restablecer tu contraseña en el sistema STC Metro.\n\n"
-        f"Tu código de verificación es: {codigo}\n"
-        f"Vigencia: 10 minutos.\n\n"
-        f"Si no solicitaste este cambio, ignora este mensaje."
-    )
-
-    try:
-        contexto = ssl.create_default_context()
-        if port == 465:
-            with smtplib.SMTP_SSL(host, port, context=contexto, timeout=15) as server:
-                server.login(smtp_user, smtp_pass)
-                server.send_message(msg)
-        else:
-            with smtplib.SMTP(host, port, timeout=15) as server:
-                server.starttls(context=contexto)
-                server.login(smtp_user, smtp_pass)
-                server.send_message(msg)
-        return True, f"Se envió un código de 6 dígitos a **{correo_destino}**."
-    except Exception as exc:
-        return False, f"No se pudo enviar el correo ({exc})."
-
-
 def verificar_acceso() -> bool:
     if st.session_state.get("autenticado"):
         return True
 
-    st.session_state.setdefault("auth_vista", "login")
-    st.session_state.setdefault("password_activa", None)
-    st.session_state.setdefault("reset_codigo", None)
-    st.session_state.setdefault("reset_expira", 0.0)
-    st.session_state.setdefault("reset_correo", "")
-    st.session_state.setdefault("reset_verificado", False)
-
     _, col_centro, _ = st.columns([1, 1.4, 1])
     with col_centro:
-        if st.session_state["auth_vista"] == "login":
-            with st.form("form_login"):
-                usuario_in = st.text_input("Usuario")
-                pass_in = st.text_input("Contraseña", type="password")
-                entrar = st.form_submit_button("Iniciar sesión", width="stretch")
+        with st.form("form_login"):
+            usuario_in = st.text_input("Usuario")
+            pass_in = st.text_input("Contraseña", type="password")
+            entrar = st.form_submit_button("Iniciar sesión", width="stretch")
 
-            if entrar:
-                auth_cfg = st.secrets.get("auth", {}) if hasattr(st, "secrets") else {}
-                user_ok = str(auth_cfg.get("usuario", "ADMINISTRADOR"))
-                pass_ok = str(
-                    st.session_state.get("password_activa")
-                    or auth_cfg.get("password", "STC@2026")
-                )
-                if hmac.compare_digest(usuario_in.strip(), user_ok) and hmac.compare_digest(pass_in, pass_ok):
-                    st.session_state["autenticado"] = True
-                    st.rerun()
-                else:
-                    st.error("Usuario o contraseña incorrectos.")
-
-            if st.button("Restablecer contraseña", width="stretch"):
-                st.session_state["auth_vista"] = "reset"
-                st.session_state["reset_verificado"] = False
+        if entrar:
+            auth_cfg = st.secrets.get("auth", {}) if hasattr(st, "secrets") else {}
+            user_ok = str(auth_cfg.get("usuario", "ADMINISTRADOR"))
+            pass_ok = str(auth_cfg.get("password", "STC@2026"))
+            if hmac.compare_digest(usuario_in.strip(), user_ok) and hmac.compare_digest(pass_in, pass_ok):
+                st.session_state["autenticado"] = True
                 st.rerun()
-
-        else:
-            st.subheader("Restablecer contraseña")
-            with st.form("form_enviar_codigo"):
-                correo_in = st.text_input(
-                    "Correo electrónico",
-                    value=st.session_state.get("reset_correo", ""),
-                    placeholder="nombre@dominio.com",
-                )
-                enviar_btn = st.form_submit_button("Enviar código", width="stretch")
-
-            if enviar_btn:
-                correo_limpio = correo_in.strip()
-                if "@" not in correo_limpio or "." not in correo_limpio.split("@")[-1]:
-                    st.error("Ingresa un correo electrónico válido.")
-                else:
-                    codigo = f"{random.randint(100000, 999999)}"
-                    st.session_state["reset_codigo"] = codigo
-                    st.session_state["reset_expira"] = time.time() + 600
-                    st.session_state["reset_correo"] = correo_limpio
-                    st.session_state["reset_verificado"] = False
-                    ok, msg_envio = _enviar_codigo_correo(correo_limpio, codigo)
-                    if ok:
-                        st.success(msg_envio)
-                    else:
-                        st.warning(msg_envio)
-
-            if st.session_state.get("reset_codigo"):
-                with st.form("form_validar_codigo"):
-                    codigo_in = st.text_input("Código de 6 dígitos", max_chars=6)
-                    validar_btn = st.form_submit_button("Verificar código", width="stretch")
-
-                if validar_btn:
-                    if time.time() > float(st.session_state.get("reset_expira", 0.0)):
-                        st.error("El código expiró. Solicita uno nuevo.")
-                    elif hmac.compare_digest(codigo_in.strip(), str(st.session_state["reset_codigo"])):
-                        st.session_state["reset_verificado"] = True
-                        st.success("Código verificado. Ahora define tu nueva contraseña.")
-                    else:
-                        st.error("El código ingresado no es correcto.")
-
-            if st.session_state.get("reset_verificado"):
-                with st.form("form_nueva_pass"):
-                    nueva_pass = st.text_input("Nueva contraseña", type="password")
-                    conf_pass = st.text_input("Confirmar nueva contraseña", type="password")
-                    guardar_btn = st.form_submit_button("Guardar nueva contraseña", width="stretch")
-
-                if guardar_btn:
-                    if len(nueva_pass) < 6:
-                        st.error("La contraseña debe tener al menos 6 caracteres.")
-                    elif nueva_pass != conf_pass:
-                        st.error("Las contraseñas no coinciden.")
-                    else:
-                        st.session_state["password_activa"] = nueva_pass
-                        st.session_state["reset_codigo"] = None
-                        st.session_state["reset_verificado"] = False
-                        st.session_state["auth_vista"] = "login"
-                        st.success("Contraseña actualizada para esta sesión. Inicia sesión con tu nueva clave.")
-                        st.rerun()
-
-            if st.button("Volver a iniciar sesión", width="stretch"):
-                st.session_state["auth_vista"] = "login"
-                st.rerun()
+            else:
+                st.error("Usuario o contraseña incorrectos.")
 
     return False
 

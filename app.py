@@ -2,7 +2,11 @@ import datetime as dt
 import hmac
 import io
 import os
+import random
+import smtplib
+import ssl
 import time
+from email.message import EmailMessage
 import pandas as pd
 import streamlit as st
 import modelo, extras
@@ -19,40 +23,150 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
+
+def _enviar_codigo_correo(correo_destino: str, codigo: str) -> tuple[bool, str]:
+    smtp_cfg = st.secrets.get("smtp", {}) if hasattr(st, "secrets") else {}
+    host = str(smtp_cfg.get("host", "")).strip()
+    port = int(smtp_cfg.get("port", 465))
+    smtp_user = str(smtp_cfg.get("usuario", "")).strip()
+    smtp_pass = str(smtp_cfg.get("password", "")).strip()
+    remitente = str(smtp_cfg.get("remitente", smtp_user)).strip()
+
+    if not host or not smtp_user or not smtp_pass or not remitente:
+        return False, (
+            "No está configurado el bloque [smtp] en Secrets. "
+            f"Código generado para pruebas locales: **{codigo}**"
+        )
+
+    msg = EmailMessage()
+    msg["Subject"] = "Código de restablecimiento de contraseña — STC Metro"
+    msg["From"] = remitente
+    msg["To"] = correo_destino
+    msg.set_content(
+        f"Solicitaste restablecer tu contraseña en el sistema STC Metro.\n\n"
+        f"Tu código de verificación es: {codigo}\n"
+        f"Vigencia: 10 minutos.\n\n"
+        f"Si no solicitaste este cambio, ignora este mensaje."
+    )
+
+    try:
+        contexto = ssl.create_default_context()
+        if port == 465:
+            with smtplib.SMTP_SSL(host, port, context=contexto, timeout=15) as server:
+                server.login(smtp_user, smtp_pass)
+                server.send_message(msg)
+        else:
+            with smtplib.SMTP(host, port, timeout=15) as server:
+                server.starttls(context=contexto)
+                server.login(smtp_user, smtp_pass)
+                server.send_message(msg)
+        return True, f"Se envió un código de 6 dígitos a **{correo_destino}**."
+    except Exception as exc:
+        return False, f"No se pudo enviar el correo ({exc})."
+
+
 def verificar_acceso() -> bool:
     if st.session_state.get("autenticado"):
         return True
 
-    st.markdown(
-        """
-        <div style="max-width:420px;margin:60px auto 20px auto;padding:28px;
-                    border-radius:12px;border:1px solid #374151;background:#111827;">
-            <h3 style="margin:0 0 6px 0;color:#F9FAFB;">Acceso Restringido — STC Metro</h3>
-            <p style="margin:0;color:#9CA3AF;font-size:13px;">
-                Ingrese sus credenciales institucionales para continuar.
-            </p>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    st.session_state.setdefault("auth_vista", "login")
+    st.session_state.setdefault("password_activa", None)
+    st.session_state.setdefault("reset_codigo", None)
+    st.session_state.setdefault("reset_expira", 0.0)
+    st.session_state.setdefault("reset_correo", "")
+    st.session_state.setdefault("reset_verificado", False)
 
     _, col_centro, _ = st.columns([1, 1.4, 1])
     with col_centro:
-        with st.form("form_login"):
-            usuario_in = st.text_input("Usuario")
-            pass_in = st.text_input("Contraseña", type="password")
-            entrar = st.form_submit_button("Iniciar sesión", width="stretch")
+        if st.session_state["auth_vista"] == "login":
+            with st.form("form_login"):
+                usuario_in = st.text_input("Usuario")
+                pass_in = st.text_input("Contraseña", type="password")
+                entrar = st.form_submit_button("Iniciar sesión", width="stretch")
 
-        if entrar:
-            auth_cfg = st.secrets.get("auth", {}) if hasattr(st, "secrets") else {}
-            user_ok = str(auth_cfg.get("usuario", "ADMINISTRADOR"))
-            pass_ok = str(auth_cfg.get("password", "STC@2026"))
-            if hmac.compare_digest(usuario_in.strip(), user_ok) and hmac.compare_digest(pass_in, pass_ok):
-                st.session_state["autenticado"] = True
+            if entrar:
+                auth_cfg = st.secrets.get("auth", {}) if hasattr(st, "secrets") else {}
+                user_ok = str(auth_cfg.get("usuario", "ADMINISTRADOR"))
+                pass_ok = str(
+                    st.session_state.get("password_activa")
+                    or auth_cfg.get("password", "STC@2026")
+                )
+                if hmac.compare_digest(usuario_in.strip(), user_ok) and hmac.compare_digest(pass_in, pass_ok):
+                    st.session_state["autenticado"] = True
+                    st.rerun()
+                else:
+                    st.error("Usuario o contraseña incorrectos.")
+
+            if st.button("Restablecer contraseña", width="stretch"):
+                st.session_state["auth_vista"] = "reset"
+                st.session_state["reset_verificado"] = False
                 st.rerun()
-            else:
-                st.error("Usuario o contraseña incorrectos.")
+
+        else:
+            st.subheader("Restablecer contraseña")
+            with st.form("form_enviar_codigo"):
+                correo_in = st.text_input(
+                    "Correo electrónico",
+                    value=st.session_state.get("reset_correo", ""),
+                    placeholder="nombre@dominio.com",
+                )
+                enviar_btn = st.form_submit_button("Enviar código", width="stretch")
+
+            if enviar_btn:
+                correo_limpio = correo_in.strip()
+                if "@" not in correo_limpio or "." not in correo_limpio.split("@")[-1]:
+                    st.error("Ingresa un correo electrónico válido.")
+                else:
+                    codigo = f"{random.randint(100000, 999999)}"
+                    st.session_state["reset_codigo"] = codigo
+                    st.session_state["reset_expira"] = time.time() + 600
+                    st.session_state["reset_correo"] = correo_limpio
+                    st.session_state["reset_verificado"] = False
+                    ok, msg_envio = _enviar_codigo_correo(correo_limpio, codigo)
+                    if ok:
+                        st.success(msg_envio)
+                    else:
+                        st.warning(msg_envio)
+
+            if st.session_state.get("reset_codigo"):
+                with st.form("form_validar_codigo"):
+                    codigo_in = st.text_input("Código de 6 dígitos", max_chars=6)
+                    validar_btn = st.form_submit_button("Verificar código", width="stretch")
+
+                if validar_btn:
+                    if time.time() > float(st.session_state.get("reset_expira", 0.0)):
+                        st.error("El código expiró. Solicita uno nuevo.")
+                    elif hmac.compare_digest(codigo_in.strip(), str(st.session_state["reset_codigo"])):
+                        st.session_state["reset_verificado"] = True
+                        st.success("Código verificado. Ahora define tu nueva contraseña.")
+                    else:
+                        st.error("El código ingresado no es correcto.")
+
+            if st.session_state.get("reset_verificado"):
+                with st.form("form_nueva_pass"):
+                    nueva_pass = st.text_input("Nueva contraseña", type="password")
+                    conf_pass = st.text_input("Confirmar nueva contraseña", type="password")
+                    guardar_btn = st.form_submit_button("Guardar nueva contraseña", width="stretch")
+
+                if guardar_btn:
+                    if len(nueva_pass) < 6:
+                        st.error("La contraseña debe tener al menos 6 caracteres.")
+                    elif nueva_pass != conf_pass:
+                        st.error("Las contraseñas no coinciden.")
+                    else:
+                        st.session_state["password_activa"] = nueva_pass
+                        st.session_state["reset_codigo"] = None
+                        st.session_state["reset_verificado"] = False
+                        st.session_state["auth_vista"] = "login"
+                        st.success("Contraseña actualizada para esta sesión. Inicia sesión con tu nueva clave.")
+                        st.rerun()
+
+            if st.button("Volver a iniciar sesión", width="stretch"):
+                st.session_state["auth_vista"] = "login"
+                st.rerun()
+
     return False
+
 
 if not verificar_acceso():
     st.stop()
@@ -146,10 +260,12 @@ FACTORES_HORA_12 = {
 FECHA_MIN_CAL = dt.date(2026, 8, 2)
 FECHA_MAX_CAL = dt.date(2035, 12, 31)
 
+
 def obtener_conexion_red(estacion: str, linea_actual: str) -> str:
     est_limpia = estacion.split(" (")[0]
     otras = [ln for ln, ests in RED_12_LINEAS.items() if ln != linea_actual and est_limpia in ests]
     return ", ".join(otras)
+
 
 def tipo_estacion_red(estacion: str, linea_actual: str) -> str:
     est_limpia = estacion.split(" (")[0]
@@ -160,6 +276,7 @@ def tipo_estacion_red(estacion: str, linea_actual: str) -> str:
         return "CORRESPONDENCIA"
     return "PASO"
 
+
 def resolver_ruta_csv(ruta_usuario: str) -> str | None:
     if ruta_usuario and ruta_usuario.strip():
         return ruta_usuario.strip()
@@ -169,6 +286,7 @@ def resolver_ruta_csv(ruta_usuario: str) -> str | None:
         return RUTA_CSV_LOCAL
     return None
 
+
 def _demanda_base_estacion(linea_nom: str, est_nom: str, idx_pos: int, total_est: int) -> float:
     base_linea = 18500.0 * PESOS_LINEA_12.get(linea_nom, 1.0)
     extremo_bonus = 1.18 if idx_pos in (0, max(0, total_est - 1)) else 1.0
@@ -176,6 +294,7 @@ def _demanda_base_estacion(linea_nom: str, est_nom: str, idx_pos: int, total_est
     firma = sum(ord(ch) * (k + 1) for k, ch in enumerate(f"{linea_nom}:{est_nom}:{idx_pos}"))
     variacion_est = 0.78 + 0.48 * ((firma % 19) / 18.0)
     return base_linea * extremo_bonus * corresp_bonus * variacion_est
+
 
 def calcular_pronostico_fecha_estacion(
     linea_nom: str,
@@ -206,6 +325,7 @@ def calcular_pronostico_fecha_estacion(
     val_b = val_p * 0.88
     val_a = val_p * 1.12
     return round(val_p, 0), round(val_b, 0), round(val_a, 0), round(f_hora, 2)
+
 
 @st.cache_data(show_spinner=False)
 def _construir_red_12_lineas_cached(
@@ -290,6 +410,7 @@ def _construir_red_12_lineas_cached(
     }
     return p_red, pr_red, orden_red, cal_red
 
+
 def construir_red_12_lineas(
     p_base: pd.DataFrame,
     pr_base: pd.DataFrame,
@@ -321,6 +442,7 @@ def construir_red_12_lineas(
         hist_tup, linea_sel, f_calc, h_mins, dias_futuro, caida, f_ady, f_cer
     )
     return p_red, pr_red, orden_red, cal_red, f_calc, h_eff
+
 
 def obtener_pronostico_en_fecha(
     df_pron: pd.DataFrame,
@@ -362,6 +484,7 @@ def obtener_pronostico_en_fecha(
                 )
                 mapa_vals[e_col] = float(val_p)
     return mapa_vals
+
 
 def simular_cierre_seguro(
     df_pron: pd.DataFrame,
@@ -410,6 +533,7 @@ def simular_cierre_seguro(
         "factor_cercano": f_cer,
     }
 
+
 def texto_cierre_seguro(sim_dict: dict, est_a: str, est_b: str, fecha_sel: dt.date, cal_cfg: dict) -> str:
     tramo_txt = ", ".join(sim_dict["tramo_cerrado"])
     ady_txt = ", ".join(sim_dict["adyacentes"]) if sim_dict["adyacentes"] else "ninguna (extremo de linea)"
@@ -455,6 +579,7 @@ def _render_grafica_png_cached(titulo: str, x_vals: tuple, y_vals: tuple, es_bar
     buf.seek(0)
     return buf.read()
 
+
 def _render_grafica_png(titulo: str, serie_o_df) -> bytes:
     if isinstance(serie_o_df, pd.Series) and not serie_o_df.empty:
         s = serie_o_df.dropna()
@@ -470,6 +595,7 @@ def _render_grafica_png(titulo: str, serie_o_df) -> bytes:
             return _render_grafica_png_cached(titulo, x_t, y_t, True, str(cols_num[0]))
     return _render_grafica_png_cached(titulo, (), (), False, "Pasajeros")
 
+
 def _tabla_a_tupla(tabla_df: pd.DataFrame | None, max_filas: int = 25) -> tuple:
     if tabla_df is None or tabla_df.empty:
         return ()
@@ -477,6 +603,7 @@ def _tabla_a_tupla(tabla_df: pd.DataFrame | None, max_filas: int = 25) -> tuple:
     cols = tuple(str(c) for c in sub.columns)
     rows = tuple(tuple(str(v) for v in r) for _, r in sub.iterrows())
     return (cols, rows)
+
 
 @st.cache_data(show_spinner=False)
 def generar_docx_con_grafica(titulo: str, resumen: str, tabla_data: tuple, png_bytes: bytes | None) -> bytes:
@@ -525,6 +652,7 @@ def generar_docx_con_grafica(titulo: str, resumen: str, tabla_data: tuple, png_b
     doc.save(out)
     out.seek(0)
     return out.read()
+
 
 @st.cache_data(show_spinner=False)
 def generar_pdf_con_grafica(titulo: str, resumen: str, tabla_data: tuple, png_bytes: bytes | None) -> bytes:
@@ -586,6 +714,7 @@ def generar_pdf_con_grafica(titulo: str, resumen: str, tabla_data: tuple, png_by
         plt.close(fig)
     pdf_buf.seek(0)
     return pdf_buf.read()
+
 
 def botones_descarga_seccion(
     clave_sec: str,
@@ -859,6 +988,7 @@ def preparar(ruta):
     t_total = round(time.perf_counter() - t_ini, 2)
     return p, pr, met, sint, ev, extras.calibrar_cierre(piv, ev), t_total
 
+
 def aplicar_pico_extra(df_pron: pd.DataFrame, pct: int, est_objetivo: str | None = None) -> pd.DataFrame:
     if pct <= 0:
         return df_pron
@@ -872,6 +1002,7 @@ def aplicar_pico_extra(df_pron: pd.DataFrame, pct: int, est_objetivo: str | None
         if col in out.columns:
             out.loc[mask, col] = out.loc[mask, col] * factor
     return out
+
 
 def grafica_con_banda(h, df_pron):
     try:
@@ -920,6 +1051,7 @@ def grafica_con_banda(h, df_pron):
     except Exception:
         st.line_chart(pd.concat([h.rename("historico"), df_pron["pronostico"].rename("pronostico")], axis=1), width="stretch")
 
+
 def grafica_comparativa(df_comp):
     try:
         import altair as alt
@@ -945,6 +1077,7 @@ def grafica_comparativa(df_comp):
         st.altair_chart(chart, width="stretch")
     except Exception:
         st.line_chart(df_comp, width="stretch")
+
 
 def grafica_pastel_participacion(df_pron: pd.DataFrame, modo: str = "estaciones", linea_ref: str = "Linea B"):
     try:
@@ -982,6 +1115,7 @@ def grafica_pastel_participacion(df_pron: pd.DataFrame, modo: str = "estaciones"
     except Exception:
         pass
 
+
 def construir_df_simulacion_cierre(
     df_pron: pd.DataFrame,
     orden_est: list[str],
@@ -1016,6 +1150,7 @@ def construir_df_simulacion_cierre(
         filas.append({"Estacion": e_nom, "Base": round(base_val, 0), "Simulado": round(sim_val, 0)})
     return pd.DataFrame(filas)
 
+
 def grafica_simulador_cierre(df_sim: pd.DataFrame, orden_est: list[str]):
     try:
         import altair as alt
@@ -1040,6 +1175,7 @@ def grafica_simulador_cierre(df_sim: pd.DataFrame, orden_est: list[str]):
         st.altair_chart(chart, width="stretch")
     except Exception:
         st.bar_chart(df_sim.set_index("Estacion")[["Base", "Simulado"]], width="stretch")
+
 
 p_base, pr_base_raw, met, sint, ev, cal_base, t_prep = preparar(ruta_efectiva)
 
@@ -1070,9 +1206,11 @@ al = modelo.alertas(p, pr, pd_ / 100, pm_ / 100)
 sem = extras.semaforo(p, pr, pd_ / 100, pm_ / 100)
 sem_base = extras.semaforo(p, pr_raw, 0.90, 0.25)
 
+
 @st.cache_resource(show_spinner=False)
 def crear_asistente(firma, archivos):
     return Asistente(archivos=archivos)
+
 
 arch = [(f.name, f.getvalue()) for f in subidos or []]
 asis = crear_asistente(tuple((n, len(b)) for n, b in arch), arch)
@@ -1136,9 +1274,11 @@ st.markdown(
     unsafe_allow_html=True
 )
 
+
 def rango_fechas(valor):
     v = list(valor) if isinstance(valor, (tuple, list)) else [valor]
     return pd.Timestamp(v[0]), pd.Timestamp(v[-1])
+
 
 # ---------------------------------------------------------
 # MODULOS OPERATIVOS (7 PESTANAS)

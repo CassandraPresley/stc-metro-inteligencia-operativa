@@ -1,4 +1,5 @@
 import datetime as dt
+import hmac
 import io
 import os
 import time
@@ -17,6 +18,44 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded"
 )
+
+def verificar_acceso() -> bool:
+    if st.session_state.get("autenticado"):
+        return True
+
+    st.markdown(
+        """
+        <div style="max-width:420px;margin:60px auto 20px auto;padding:28px;
+                    border-radius:12px;border:1px solid #374151;background:#111827;">
+            <h3 style="margin:0 0 6px 0;color:#F9FAFB;">Acceso Restringido — STC Metro</h3>
+            <p style="margin:0;color:#9CA3AF;font-size:13px;">
+                Ingrese sus credenciales institucionales para continuar.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    _, col_centro, _ = st.columns([1, 1.4, 1])
+    with col_centro:
+        with st.form("form_login"):
+            usuario_in = st.text_input("Usuario")
+            pass_in = st.text_input("Contraseña", type="password")
+            entrar = st.form_submit_button("Iniciar sesión", width="stretch")
+
+        if entrar:
+            auth_cfg = st.secrets.get("auth", {}) if hasattr(st, "secrets") else {}
+            user_ok = str(auth_cfg.get("usuario", "ADMINISTRADOR"))
+            pass_ok = str(auth_cfg.get("password", "STC@2026"))
+            if hmac.compare_digest(usuario_in.strip(), user_ok) and hmac.compare_digest(pass_in, pass_ok):
+                st.session_state["autenticado"] = True
+                st.rerun()
+            else:
+                st.error("Usuario o contraseña incorrectos.")
+    return False
+
+if not verificar_acceso():
+    st.stop()
 
 RUTA_CSV_DEFECTO = r"C:\Users\Administrador\Downloads\prototipo_linea_b\prototipo_linea_b\BASE DE DATOS METRO.csv"
 RUTA_CSV_LOCAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "BASE DE DATOS METRO.csv")
@@ -1031,14 +1070,20 @@ al = modelo.alertas(p, pr, pd_ / 100, pm_ / 100)
 sem = extras.semaforo(p, pr, pd_ / 100, pm_ / 100)
 sem_base = extras.semaforo(p, pr_raw, 0.90, 0.25)
 
-@st.cache_resource
-def crear_asistente(firma, archivos): return Asistente(archivos=archivos)
+@st.cache_resource(show_spinner=False)
+def crear_asistente(firma, archivos):
+    return Asistente(archivos=archivos)
+
 arch = [(f.name, f.getvalue()) for f in subidos or []]
 asis = crear_asistente(tuple((n, len(b)) for n, b in arch), arch)
 
 st.sidebar.caption(f"**Repositorio activo:** {', '.join(asis.nombres) or 'Base normativa docs/'}")
 st.sidebar.caption(f"**Origen de series:** {'BASE DE DATOS METRO.csv' if not sint else 'Serie calibrada de respaldo'}")
 st.sidebar.caption(f"**Tiempo de compilacion:** {t_prep} s")
+
+if st.sidebar.button("Cerrar sesión", width="stretch"):
+    st.session_state["autenticado"] = False
+    st.rerun()
 
 if sint and not modo_presentacion:
     st.info("ℹ️ **Aviso de Fuente de Datos:** No se detecto el CSV en la ruta configurada; operando con serie calibrada de respaldo.")

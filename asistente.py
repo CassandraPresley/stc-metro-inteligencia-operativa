@@ -1,4 +1,4 @@
-import os
+﻿import os
 import glob
 import re
 import pandas as pd
@@ -21,7 +21,7 @@ class Asistente:
                 if nombre not in self.nombres:
                     self.nombres.append(nombre)
 
-        if not textos_a_procesar:
+        if not self.nombres:
             base_dir = os.path.dirname(os.path.abspath(__file__))
             candidatas_docs = [
                 os.path.join(base_dir, "docs"),

@@ -423,6 +423,24 @@ def texto_cierre_seguro(sim_dict: dict, est_a: str, est_b: str, fecha_sel: dt.da
         f"y estaciones cercanas ({cer_txt})."
     )
 
+
+def lista_cierre_md(sim_dict: dict, est_a: str, est_b: str, fecha_sel: dt.date, cal_cfg: dict, linea_nom: str = "") -> str:
+    tramo_txt = ", ".join(sim_dict["tramo_cerrado"])
+    ady_txt = ", ".join(sim_dict["adyacentes"]) if sim_dict["adyacentes"] else "ninguna (extremo de linea)"
+    cer_txt = ", ".join(sim_dict["cercanas"]) if sim_dict["cercanas"] else "ninguna"
+    caida_pct = float(cal_cfg.get("caida_linea", 0.43)) * 100.0
+    linea_linea = f"* **Línea:** {linea_nom}\n" if linea_nom else ""
+    return (
+        f"{linea_linea}"
+        f"* **Fecha de intervención:** {fecha_sel:%d/%m/%Y}\n"
+        f"* **Tramo suspendido:** {est_a} a {est_b} ({len(sim_dict['tramo_cerrado'])} estaciones: {tramo_txt})\n"
+        f"* **Demanda base del tramo:** {sim_dict['pasajeros_tramo_base']:,.0f} pasajeros/día\n"
+        f"* **Retención / evasión estimada ({caida_pct:.0f}%):** {sim_dict['pasajeros_retenidos']:,.0f} pasajeros\n"
+        f"* **Redistribución estimada:** {sim_dict['pasajeros_redistribuidos']:,.0f} pasajeros\n"
+        f"  * **Estaciones adyacentes:** {ady_txt}\n"
+        f"  * **Estaciones cercanas:** {cer_txt}"
+    )
+
 # ---------------------------------------------------------
 # GENERADOR DE INFORMES PROFESIONALES EN WORD (.DOCX) Y PDF (.PDF)
 # ---------------------------------------------------------
@@ -1409,7 +1427,8 @@ with t4:
     s = simular_cierre_seguro(pr_c4, orden_c4, cal_c4, i1, i2, fd, linea_nom=linea_sim_c, hora_ref=h_act_red, pr_base=pr_base_raw)
     txt = texto_cierre_seguro(s, i1, i2, fd, cal_c4)
     escenario = {"texto": txt, "s": s}
-    st.info(txt)
+    with st.container(border=True):
+        st.markdown(lista_cierre_md(s, i1, i2, fd, cal_c4, linea_nom=linea_sim_c))
     df_sim_graf = construir_df_simulacion_cierre(pr_c4, orden_c4, i1, i2, fd, cal_c4, linea_nom=linea_sim_c, hora_ref=h_act_red, pr_base=pr_base_raw)
     if not df_sim_graf.empty:
         grafica_simulador_cierre(df_sim_graf, orden_c4)

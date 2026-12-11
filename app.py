@@ -298,7 +298,7 @@ def construir_red_12_lineas(
     modo_tiempo_real: bool = False,
     dias_futuro: int = 28
 ):
-    ahora = dt.datetime.now()
+    ahora = dt.datetime.now().replace(second=0, microsecond=0)
     f_eff = ahora.date() if (modo_tiempo_real or fecha_ref is None) else fecha_ref
     h_eff = ahora.time() if (modo_tiempo_real or hora_ref is None) else hora_ref
     f_calc = max(f_eff, FECHA_MIN_CAL)
@@ -625,10 +625,8 @@ def botones_descarga_seccion(
         )
 
 # ---------------------------------------------------------
-# ESTILOS INSTITUCIONALES (RESPETA CLARO Y CAMBIA EN OSCURO)
+# ESTILOS INSTITUCIONALES (CLARO POR DEFECTO / OSCURO ACTIVO)
 # ---------------------------------------------------------
-modo_oscuro_manual = st.sidebar.toggle("Modo oscuro (Dark)", value=False, key="toggle_dark_mode")
-
 st.markdown("""
 <style>
 .stApp {
@@ -751,11 +749,13 @@ div[data-testid="stMetricValue"] {
 
 _CSS_MODO_OSCURO = """
 <style>
-.stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
+.stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"],
+.main, .block-container {
     background-color: #0E1117 !important;
     color: #F9FAFB !important;
 }
-.section-card, div[data-testid="stMetric"], [data-testid="stChatMessage"] {
+.section-card, div[data-testid="stMetric"], [data-testid="stChatMessage"],
+[data-testid="stExpander"], [data-testid="stDataFrame"] {
     background-color: #161B22 !important;
     border-color: #30363D !important;
     color: #F9FAFB !important;
@@ -763,8 +763,10 @@ _CSS_MODO_OSCURO = """
 .section-title, .section-sub,
 div[data-testid="stMetricLabel"], div[data-testid="stMetricLabel"] *,
 div[data-testid="stMetricValue"], div[data-testid="stMetricValue"] *,
+div[data-testid="stMetricDelta"], div[data-testid="stMetricDelta"] *,
 [data-testid="stChatMessage"] p, [data-testid="stChatMessage"] li,
-[data-testid="stChatMessage"] span, [data-testid="stChatMessage"] strong {
+[data-testid="stChatMessage"] span, [data-testid="stChatMessage"] strong,
+.stMarkdown p, .stMarkdown li, .stMarkdown h1, .stMarkdown h2, .stMarkdown h3 {
     color: #F9FAFB !important;
     -webkit-text-fill-color: #F9FAFB !important;
 }
@@ -804,10 +806,9 @@ button[data-testid="stBaseButton-secondary"]:hover, button[data-testid="stBaseBu
 </style>
 """
 
+modo_oscuro_manual = st.sidebar.toggle("Modo oscuro (Dark)", value=False, key="toggle_dark_mode")
 if modo_oscuro_manual:
     st.markdown(_CSS_MODO_OSCURO, unsafe_allow_html=True)
-else:
-    st.markdown(f"<style>@media (prefers-color-scheme: dark) {{ {_CSS_MODO_OSCURO.replace('<style>', '').replace('</style>', '')} }}</style>", unsafe_allow_html=True)
 
 # ---------------------------------------------------------
 # ENCABEZADO INSTITUCIONAL
@@ -868,10 +869,11 @@ if "estacion_global_12" in st.session_state and st.session_state["estacion_globa
 estacion_activa = st.sidebar.selectbox("Estacion del Metro", estaciones_disponibles, key="estacion_global_12")
 
 modo_tr_global = st.sidebar.toggle("Tiempo real (ahora)", value=False, key="modo_tr_global")
-fecha_def_red = max(FECHA_MIN_CAL, dt.date.today())
+ahora_real = dt.datetime.now().replace(second=0, microsecond=0)
+fecha_def_red = max(FECHA_MIN_CAL, ahora_real.date())
 fecha_red = st.sidebar.date_input(
     "Calendario (desde 02/08/26)",
-    value=fecha_def_red,
+    value=ahora_real.date() if modo_tr_global else fecha_def_red,
     min_value=FECHA_MIN_CAL,
     max_value=FECHA_MAX_CAL,
     format="DD/MM/YYYY",
@@ -880,10 +882,15 @@ fecha_red = st.sidebar.date_input(
 )
 hora_red = st.sidebar.time_input(
     "Hora de simulacion",
-    value=dt.datetime.now().time().replace(second=0, microsecond=0),
+    value=ahora_real.time(),
     disabled=modo_tr_global,
     key="hora_red_global"
 )
+
+if modo_tr_global:
+    st.sidebar.success(f"🕒 Activo: {ahora_real:%d/%m/%Y %H:%M}")
+    if st.sidebar.button("🔄 Actualizar hora actual", key="btn_refrescar_tr", width="stretch"):
+        st.rerun()
 
 st.sidebar.markdown("**Identificacion del Proyecto**")
 st.sidebar.caption("• **Folio Tecnico:** 12336\n• **Cobertura:** 12 Lineas y Estaciones\n• **Area:** Soporte Tecnico y Desarrollo de Software")
@@ -1153,16 +1160,32 @@ def crear_asistente(firma, archivos):
 arch = [(f.name, f.getvalue()) for f in subidos or []]
 asis = crear_asistente(tuple((n, len(b)) for n, b in arch), arch)
 
-st.sidebar.caption(f"**Repositorio activo:** {', '.join(asis.nombres) or 'Base normativa docs/'}")
-st.sidebar.caption(f"**Origen de series:** {'BASE DE DATOS METRO.csv' if not sint else 'Serie calibrada de respaldo'}")
-st.sidebar.caption(f"**Tiempo de compilacion:** {t_prep} s")
+if not modo_presentacion:
+    st.sidebar.caption(f"**Repositorio activo:** {', '.join(asis.nombres) or 'Base normativa docs/'}")
+    st.sidebar.caption(f"**Origen de series:** {'BASE DE DATOS METRO.csv' if not sint else 'Serie calibrada de respaldo'}")
+    st.sidebar.caption(f"**Tiempo de compilacion:** {t_prep} s")
 
 if st.sidebar.button("Cerrar sesión", width="stretch"):
     st.session_state["autenticado"] = False
     st.rerun()
 
-if sint and not modo_presentacion:
+if modo_presentacion:
+    st.markdown(
+        '<div style="background:#1E2226;color:#FFFFFF;border-left:5px solid #EE7C11;'
+        'padding:10px 16px;border-radius:6px;margin-bottom:10px;font-size:12.5px;">'
+        '<strong>🎯 MODO EXPOSICIÓN / DEFENSA ACTIVO:</strong> Vista enfocada en presentación de resultados, '
+        'indicadores clave y toma de decisiones (avisos técnicos de depuración ocultos).'
+        '</div>',
+        unsafe_allow_html=True
+    )
+elif sint:
     st.info("ℹ️ **Aviso de Fuente de Datos:** No se detecto el CSV en la ruta configurada; operando con serie calibrada de respaldo.")
+
+if modo_tr_global:
+    st.info(
+        f"🕒 **Modo Tiempo Real Activo:** Simulando con la fecha y hora actuales del sistema "
+        f"(**{f_act_red:%d/%m/%Y}** a las **{h_act_red:%H:%M}**). Los campos manuales de calendario y hora están deshabilitados."
+    )
 
 if pico_extra_pct > 0:
     zona_txt = f"en **{estacion_pico}**" if estacion_pico else f"en **{linea_trabajo}**"
@@ -1203,11 +1226,15 @@ ventanas_base = int(sem_base[sem_base["estacion"].isin(orden_vista)]["mantenimie
 dos_base = int((sem_base[sem_base["estacion"].isin(orden_vista)]["dosificacion"] == "Si").sum())
 dia_pico_fmt = f"{extras.ABR[pd.Timestamp(fecha_pico).day_of_week]} {pd.Timestamp(fecha_pico):%d/%m/%Y}"
 
+detalle_base_sintesis = "" if modo_presentacion else (
+    f" <em>(vs. {dos_base} alertas de dosificacion y {ventanas_base} ventanas verdes bajo referencia base P90/25%)</em>"
+)
+
 st.markdown(
     f'<div style="background:#FFFFFF;border:1px solid #E2E8F0;border-left:5px solid #0284C7;border-radius:6px;padding:12px 16px;margin:10px 0 12px 0;font-size:13px;color:#1F2937;">'
     f'<strong>📋 Sintesis Operativa ({linea_trabajo}):</strong> El pico maximo de demanda se proyecta para el <strong>{dia_pico_fmt}</strong> ({val_pico:,.0f} pasajeros), liderado por <strong>{est_max}</strong> ({linea_de_est_max}). '
-    f'{txt_dos} Se identifican <strong>{ventanas_opt}</strong> ventanas estacion-dia optimas (🟢) para mantenimiento preventivo '
-    f'<em>(vs. {dos_base} alertas de dosificacion y {ventanas_base} ventanas verdes bajo referencia base P90/25%)</em>.'
+    f'{txt_dos} Se identifican <strong>{ventanas_opt}</strong> ventanas estacion-dia optimas (🟢) para mantenimiento preventivo'
+    f'{detalle_base_sintesis}.'
     f'</div>',
     unsafe_allow_html=True
 )

@@ -1257,14 +1257,14 @@ with t1:
     st.markdown(
         '<div class="section-card">'
         '<div class="section-title">Modelado Predictivo de Demanda por Linea y Estacion</div>'
-        '<div class="section-sub">Al elegir una linea se selecciona automaticamente su estacion con mayor afluencia. Usa el calendario para elegir cualquier fecha.</div>'
+        '<div class="section-sub">Al elegir una linea se selecciona automaticamente su estacion con mayor afluencia; al elegir la estacion puedes seleccionar la fecha de consulta.</div>'
         '</div>',
         unsafe_allow_html=True
     )
 
     lista_lineas_12 = list(RED_12_LINEAS.keys())
     idx_lin_t1 = lista_lineas_12.index(linea_trabajo) if linea_trabajo in lista_lineas_12 else 0
-    c_lin1, c_est, s1, s2 = st.columns([1.1, 1.3, 1, 1])
+    c_lin1, s1, s2 = st.columns([1.2, 1, 1])
     linea_t1 = c_lin1.selectbox("Linea del Metro", lista_lineas_12, index=idx_lin_t1, key="lin_t1")
     nh = s1.slider("Ventana historica (dias)", 7, 120, 30, key="nh_pron")
     npn = s2.slider("Horizonte de pronostico (dias)", 7, 90, 28, key="np_pron")
@@ -1279,22 +1279,31 @@ with t1:
     est_mas_afluencia_t1 = ranking_t1.index[0]
     def_idx_est = estaciones_t1.index(est_mas_afluencia_t1) if est_mas_afluencia_t1 in estaciones_t1 else 0
 
-    est = c_est.selectbox("Estacion de la linea (mayor afluencia por defecto)", estaciones_t1, index=def_idx_est, key=f"est_pron_{linea_t1}")
-
-    fe = pr_t1[pr_t1.estacion == est].set_index("fecha").head(npn)
-    grafica_con_banda(p_t1[est].tail(nh), fe)
-    st.caption(f"Estacion con mayor afluencia en **{linea_t1}**: **{est_mas_afluencia_t1}** ({ranking_t1.iloc[0]:,.0f} pas./dia)")
-
-    st.markdown("---")
-    c_dia, c_met1, c_met2, c_met3, c_met4 = st.columns([1.15, 1, 1, 1, 1])
-    dia_cal = c_dia.date_input(
-        "Calendario de consulta",
+    c_est, c_fecha_est = st.columns([1.4, 1.1])
+    est = c_est.selectbox(
+        "Estacion de la linea (mayor afluencia por defecto)",
+        estaciones_t1,
+        index=def_idx_est,
+        key=f"est_pron_{linea_t1}"
+    )
+    dia_cal = c_fecha_est.date_input(
+        f"Fecha de consulta ({est})",
         value=max(FECHA_MIN_CAL, fecha_red),
         min_value=FECHA_MIN_CAL,
         max_value=FECHA_MAX_CAL,
         format="DD/MM/YYYY",
-        key="dia_pron_cal"
+        key=f"dia_est_cal_{linea_t1}_{est}"
     )
+
+    fe = pr_t1[pr_t1.estacion == est].set_index("fecha").head(npn)
+    grafica_con_banda(p_t1[est].tail(nh), fe)
+    st.caption(
+        f"Estacion con mayor afluencia en **{linea_t1}**: **{est_mas_afluencia_t1}** ({ranking_t1.iloc[0]:,.0f} pas./dia) • "
+        f"Fecha elegida para **{est}**: **{dia_cal:%d/%m/%Y}**"
+    )
+
+    st.markdown("---")
+    _, c_met1, c_met2, c_met3, c_met4 = st.columns([0.15, 1, 1, 1, 1])
     pos_r_t1 = estaciones_t1.index(est)
     tot_r_t1 = len(estaciones_t1)
     p_val_c, b_val_c, a_val_c, _ = calcular_pronostico_fecha_estacion(

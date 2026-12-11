@@ -451,23 +451,23 @@ def simular_cierre_seguro(
     cal_cfg: dict,
     est_a: str,
     est_b: str,
-    fecha_sel: dt.date,
+    fecha_inicio: dt.date,
+    fecha_fin: dt.date | None = None,
     linea_nom: str = "Linea B",
     hora_ref: dt.time | None = None,
     pr_base: pd.DataFrame | None = None
 ) -> dict:
+    f_ini = max(FECHA_MIN_CAL, fecha_inicio)
+    f_fin = max(f_ini, fecha_fin if fecha_fin is not None else f_ini)
+    num_dias = (f_fin - f_ini).days + 1
+
     caida = float(cal_cfg.get("caida_linea", 0.43))
     f_ady = float(cal_cfg.get("factor_adyacente", 1.25))
     f_cer = float(cal_cfg.get("factor_cercano", 1.08))
     h_eff = hora_ref or dt.datetime.now().time().replace(second=0, microsecond=0)
 
-    vals_fecha = obtener_pronostico_en_fecha(df_pron, orden_est, linea_nom, fecha_sel, h_eff, pr_base=pr_base)
     i_min, i_max = sorted([orden_est.index(est_a), orden_est.index(est_b)])
     tramo_cerrado = orden_est[i_min:i_max + 1]
-
-    pasajeros_tramo_base = sum(float(vals_fecha.get(e, 0.0)) for e in tramo_cerrado)
-    pasajeros_retenidos = pasajeros_tramo_base * caida
-    pasajeros_redistribuidos = max(0.0, pasajeros_tramo_base - pasajeros_retenidos)
 
     adyacentes = []
     if i_min - 1 >= 0:
@@ -481,45 +481,96 @@ def simular_cierre_seguro(
     if i_max + 2 < len(orden_est):
         cercanas.append(orden_est[i_max + 2])
 
+    demanda_periodo = 0.0
+    for offset in range(num_dias):
+        f_dia = f_ini + dt.timedelta(days=offset)
+        vals_dia = obtener_pronostico_en_fecha(df_pron, orden_est, linea_nom, f_dia, h_eff, pr_base=pr_base)
+        demanda_periodo += sum(float(vals_dia.get(e, 0.0)) for e in tramo_cerrado)
+
+    pasajeros_tramo_base = demanda_periodo / max(1, num_dias)
+    retenidos_periodo = demanda_periodo * caida
+    redistribuidos_periodo = max(0.0, demanda_periodo - retenidos_periodo)
+
+    pasajeros_retenidos = retenidos_periodo / max(1, num_dias)
+    pasajeros_redistribuidos = redistribuidos_periodo / max(1, num_dias)
+
     return {
+        "fecha_inicio": f_ini,
+        "fecha_fin": f_fin,
+        "num_dias": num_dias,
         "tramo_cerrado": tramo_cerrado,
         "adyacentes": adyacentes,
         "cercanas": cercanas,
         "pasajeros_tramo_base": round(pasajeros_tramo_base, 0),
         "pasajeros_retenidos": round(pasajeros_retenidos, 0),
         "pasajeros_redistribuidos": round(pasajeros_redistribuidos, 0),
+        "demanda_periodo": round(demanda_periodo, 0),
+        "retenidos_periodo": round(retenidos_periodo, 0),
+        "redistribuidos_periodo": round(redistribuidos_periodo, 0),
         "factor_adyacente": f_ady,
         "factor_cercano": f_cer,
     }
 
 
-def texto_cierre_seguro(sim_dict: dict, est_a: str, est_b: str, fecha_sel: dt.date, cal_cfg: dict) -> str:
+def _fmt_rango_fechas(f_ini: dt.date, f_fin: dt.date) -> str:
+    if f_ini == f_fin:
+        return f"{f_ini:%d/%m/%Y} (1 día)"
+    num_d = (f_fin - f_ini).days + 1
+    return f"del {f_ini:%d/%m/%Y} al {f_fin:%d/%m/%Y} ({num_d} días)"
+
+
+def texto_cierre_seguro(sim_dict: dict, est_a: str, est_b: str, fecha_inicio: dt.date, fecha_fin: dt.date | None, cal_cfg: dict) -> str:
+    f_ini = sim_dict.get("fecha_inicio", fecha_inicio)
+    f_fin = sim_dict.get("fecha_fin", fecha_fin or f_ini)
+    num_d = sim_dict.get("num_dias", 1)
     tramo_txt = ", ".join(sim_dict["tramo_cerrado"])
     ady_txt = ", ".join(sim_dict["adyacentes"]) if sim_dict["adyacentes"] else "ninguna (extremo de linea)"
     cer_txt = ", ".join(sim_dict["cercanas"]) if sim_dict["cercanas"] else "ninguna"
     caida_pct = float(cal_cfg.get("caida_linea", 0.43)) * 100.0
+    rango_str = _fmt_rango_fechas(f_ini, f_fin)
+    extra_per = (
+        f" Acumulado del periodo ({num_d} días): {sim_dict['demanda_periodo']:,.0f} base, "
+        f"{sim_dict['retenidos_periodo']:,.0f} retenidos/evadidos y {sim_dict['redistribuidos_periodo']:,.0f} redistribuidos."
+        if num_d > 1 else ""
+    )
     return (
-        f"Suspension simulada del {fecha_sel:%d/%m/%Y} entre {est_a} y {est_b} ({len(sim_dict['tramo_cerrado'])} estaciones: {tramo_txt}). "
-        f"Demanda base del tramo: {sim_dict['pasajeros_tramo_base']:,.0f} pasajeros/dia. "
-        f"Retencion/evasion estimada ({caida_pct:.0f}%): {sim_dict['pasajeros_retenidos']:,.0f} pasajeros. "
-        f"Redistribucion estimada: {sim_dict['pasajeros_redistribuidos']:,.0f} pasajeros hacia estaciones adyacentes ({ady_txt}) "
-        f"y estaciones cercanas ({cer_txt})."
+        f"Suspension simulada {rango_str} entre {est_a} y {est_b} ({len(sim_dict['tramo_cerrado'])} estaciones: {tramo_txt}). "
+        f"Demanda base promedio: {sim_dict['pasajeros_tramo_base']:,.0f} pasajeros/dia. "
+        f"Retencion/evasion estimada ({caida_pct:.0f}%): {sim_dict['pasajeros_retenidos']:,.0f} pasajeros/dia. "
+        f"Redistribucion estimada: {sim_dict['pasajeros_redistribuidos']:,.0f} pasajeros/dia hacia estaciones adyacentes ({ady_txt}) "
+        f"y estaciones cercanas ({cer_txt}).{extra_per}"
     )
 
 
-def lista_cierre_md(sim_dict: dict, est_a: str, est_b: str, fecha_sel: dt.date, cal_cfg: dict, linea_nom: str = "") -> str:
+def lista_cierre_md(sim_dict: dict, est_a: str, est_b: str, fecha_inicio: dt.date, fecha_fin: dt.date | None, cal_cfg: dict, linea_nom: str = "") -> str:
+    f_ini = sim_dict.get("fecha_inicio", fecha_inicio)
+    f_fin = sim_dict.get("fecha_fin", fecha_fin or f_ini)
+    num_d = sim_dict.get("num_dias", 1)
     tramo_txt = ", ".join(sim_dict["tramo_cerrado"])
     ady_txt = ", ".join(sim_dict["adyacentes"]) if sim_dict["adyacentes"] else "ninguna (extremo de linea)"
     cer_txt = ", ".join(sim_dict["cercanas"]) if sim_dict["cercanas"] else "ninguna"
     caida_pct = float(cal_cfg.get("caida_linea", 0.43)) * 100.0
     linea_linea = f"* **Línea:** {linea_nom}\n" if linea_nom else ""
+
+    if num_d > 1:
+        periodo_linea = (
+            f"* **Periodo de intervención:** **del {f_ini:%d/%m/%Y} al {f_fin:%d/%m/%Y}** ({num_d} días)\n"
+            f"* **Demanda base del tramo:** {sim_dict['pasajeros_tramo_base']:,.0f} pasajeros/día promedio (**{sim_dict['demanda_periodo']:,.0f}** en {num_d} días)\n"
+            f"* **Retención / evasión estimada ({caida_pct:.0f}%):** {sim_dict['pasajeros_retenidos']:,.0f} pasajeros/día promedio (**{sim_dict['retenidos_periodo']:,.0f}** en {num_d} días)\n"
+            f"* **Redistribución estimada:** {sim_dict['pasajeros_redistribuidos']:,.0f} pasajeros/día promedio (**{sim_dict['redistribuidos_periodo']:,.0f}** en {num_d} días)\n"
+        )
+    else:
+        periodo_linea = (
+            f"* **Periodo de intervención:** **{f_ini:%d/%m/%Y}** (1 día — *del {f_ini:%d/%m/%Y} al {f_fin:%d/%m/%Y}*)\n"
+            f"* **Demanda base del tramo:** {sim_dict['pasajeros_tramo_base']:,.0f} pasajeros/día\n"
+            f"* **Retención / evasión estimada ({caida_pct:.0f}%):** {sim_dict['pasajeros_retenidos']:,.0f} pasajeros/día\n"
+            f"* **Redistribución estimada:** {sim_dict['pasajeros_redistribuidos']:,.0f} pasajeros/día\n"
+        )
+
     return (
         f"{linea_linea}"
-        f"* **Fecha de intervención:** {fecha_sel:%d/%m/%Y}\n"
+        f"{periodo_linea}"
         f"* **Tramo suspendido:** {est_a} a {est_b} ({len(sim_dict['tramo_cerrado'])} estaciones: {tramo_txt})\n"
-        f"* **Demanda base del tramo:** {sim_dict['pasajeros_tramo_base']:,.0f} pasajeros/día\n"
-        f"* **Retención / evasión estimada ({caida_pct:.0f}%):** {sim_dict['pasajeros_retenidos']:,.0f} pasajeros\n"
-        f"* **Redistribución estimada:** {sim_dict['pasajeros_redistribuidos']:,.0f} pasajeros\n"
         f"  * **Estaciones adyacentes:** {ady_txt}\n"
         f"  * **Estaciones cercanas:** {cer_txt}"
     )
@@ -1074,25 +1125,36 @@ def construir_df_simulacion_cierre(
     orden_est: list[str],
     est_a: str,
     est_b: str,
-    fecha_sel: dt.date,
+    fecha_inicio: dt.date,
+    fecha_fin: dt.date | None,
     cal_cfg: dict,
     linea_nom: str = "Linea B",
     hora_ref: dt.time | None = None,
     pr_base: pd.DataFrame | None = None
 ) -> pd.DataFrame:
+    f_ini = max(FECHA_MIN_CAL, fecha_inicio)
+    f_fin = max(f_ini, fecha_fin if fecha_fin is not None else f_ini)
+    num_dias = (f_fin - f_ini).days + 1
+
     f_ady = float(cal_cfg.get("factor_adyacente", 1.25))
     f_cer = float(cal_cfg.get("factor_cercano", 1.08))
     h_eff = hora_ref or dt.datetime.now().time().replace(second=0, microsecond=0)
 
-    vals_fecha = obtener_pronostico_en_fecha(df_pron, orden_est, linea_nom, fecha_sel, h_eff, pr_base=pr_base)
     i_min, i_max = sorted([orden_est.index(est_a), orden_est.index(est_b)])
     idx_ini = max(0, i_min - 2)
     idx_fin = min(len(orden_est) - 1, i_max + 2)
     ventana_est = orden_est[idx_ini:idx_fin + 1]
 
+    acum_base = {e_nom: 0.0 for e_nom in ventana_est}
+    for offset in range(num_dias):
+        f_dia = f_ini + dt.timedelta(days=offset)
+        vals_dia = obtener_pronostico_en_fecha(df_pron, orden_est, linea_nom, f_dia, h_eff, pr_base=pr_base)
+        for e_nom in ventana_est:
+            acum_base[e_nom] += float(vals_dia.get(e_nom, 0.0))
+
     filas = []
     for e_nom in ventana_est:
-        base_val = float(vals_fecha.get(e_nom, 0.0))
+        base_val = acum_base[e_nom] / max(1, num_dias)
         idx_e = orden_est.index(e_nom)
         if i_min <= idx_e <= i_max:
             sim_val = 0.0
@@ -1539,31 +1601,49 @@ with t3:
 
 escenario = None
 with t4:
-    st.markdown('<div class="section-card"><div class="section-title">Simulador de Redistribucion de Demanda ante Suspension de Tramo (12 Lineas)</div></div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="section-card">'
+        '<div class="section-title">Simulador de Redistribucion de Demanda ante Suspension de Tramo (12 Lineas)</div>'
+        '<div class="section-sub">Selecciona la linea, el tramo a suspender y el rango de fechas (de qué fecha a qué fecha será la intervención).</div>'
+        '</div>',
+        unsafe_allow_html=True
+    )
     lista_lineas_4 = list(RED_12_LINEAS.keys())
     idx_lin_4 = lista_lineas_4.index(linea_trabajo) if linea_trabajo in lista_lineas_4 else 0
-    c_l4, a, b, f = st.columns([1.1, 1.2, 1.2, 1.2])
+    c_l4, a, b, f = st.columns([1.05, 1.15, 1.15, 1.45])
     linea_sim_c = c_l4.selectbox("Linea del Metro", lista_lineas_4, index=idx_lin_4, key="sim_lin_4")
     p_c4, pr_c4, orden_c4, cal_c4, _, _ = construir_red_12_lineas(p_base, pr_base_raw, ev, cal_base, linea_sim_c, fecha_red, hora_red, modo_tr_global, 28)
     pr_c4 = aplicar_pico_extra(pr_c4, pico_extra_pct, estacion_pico)
     i1 = a.selectbox("Estacion inicial del tramo cerrado", orden_c4, index=0, key=f"sim_ini_{linea_sim_c}")
     i2 = b.selectbox("Estacion final del tramo cerrado", orden_c4, index=min(2, len(orden_c4) - 1), key=f"sim_fin_{linea_sim_c}")
-    fd = f.date_input("Calendario de intervencion", value=max(FECHA_MIN_CAL, fecha_red), min_value=FECHA_MIN_CAL, max_value=FECHA_MAX_CAL, format="DD/MM/YYYY", key="dia_sim_cal")
-    s = simular_cierre_seguro(pr_c4, orden_c4, cal_c4, i1, i2, fd, linea_nom=linea_sim_c, hora_ref=h_act_red, pr_base=pr_base_raw)
-    txt = texto_cierre_seguro(s, i1, i2, fd, cal_c4)
+    f_def = max(FECHA_MIN_CAL, fecha_red)
+    rango_sim = f.date_input(
+        "Periodo de intervención (de qué fecha a qué fecha será)",
+        value=(f_def, min(FECHA_MAX_CAL, f_def + dt.timedelta(days=2))),
+        min_value=FECHA_MIN_CAL,
+        max_value=FECHA_MAX_CAL,
+        format="DD/MM/YYYY",
+        key="dia_sim_cal"
+    )
+    f_ts0, f_ts1 = rango_fechas(rango_sim)
+    f_ini_sim = max(FECHA_MIN_CAL, f_ts0.date())
+    f_fin_sim = max(f_ini_sim, min(FECHA_MAX_CAL, f_ts1.date()))
+
+    s = simular_cierre_seguro(pr_c4, orden_c4, cal_c4, i1, i2, f_ini_sim, f_fin_sim, linea_nom=linea_sim_c, hora_ref=h_act_red, pr_base=pr_base_raw)
+    txt = texto_cierre_seguro(s, i1, i2, f_ini_sim, f_fin_sim, cal_c4)
     escenario = {"texto": txt, "s": s}
     with st.container(border=True):
-        st.markdown(lista_cierre_md(s, i1, i2, fd, cal_c4, linea_nom=linea_sim_c))
-    df_sim_graf = construir_df_simulacion_cierre(pr_c4, orden_c4, i1, i2, fd, cal_c4, linea_nom=linea_sim_c, hora_ref=h_act_red, pr_base=pr_base_raw)
+        st.markdown(lista_cierre_md(s, i1, i2, f_ini_sim, f_fin_sim, cal_c4, linea_nom=linea_sim_c))
+    df_sim_graf = construir_df_simulacion_cierre(pr_c4, orden_c4, i1, i2, f_ini_sim, f_fin_sim, cal_c4, linea_nom=linea_sim_c, hora_ref=h_act_red, pr_base=pr_base_raw)
     if not df_sim_graf.empty:
         grafica_simulador_cierre(df_sim_graf, orden_c4)
         resumen_t4 = (
             "=== SIMULACION DE CIERRE DE TRAMO ===\n"
-            f"Linea: {linea_sim_c} | Fecha de intervencion: {fd:%d/%m/%Y}\n"
+            f"Linea: {linea_sim_c} | Periodo de intervencion: {_fmt_rango_fechas(f_ini_sim, f_fin_sim)}\n"
             f"{txt}\n"
             f"Factores de redistribucion aplicados: Adyacentes x{s['factor_adyacente']:.2f} | Cercanas x{s['factor_cercano']:.2f}"
         )
-        botones_descarga_seccion("simulador_cierres", f"Simulador de Cierre - {linea_sim_c} ({fd:%d/%m/%Y})", resumen_t4, df_sim_graf.set_index("Estacion"), df_sim_graf, incluir_grafica=True)
+        botones_descarga_seccion("simulador_cierres", f"Simulador de Cierre - {linea_sim_c} ({f_ini_sim:%d/%m/%Y} a {f_fin_sim:%d/%m/%Y})", resumen_t4, df_sim_graf.set_index("Estacion"), df_sim_graf, incluir_grafica=True)
 
 with t5:
     st.markdown(

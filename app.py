@@ -1898,11 +1898,35 @@ with t7:
             "Total Estaciones": len(ests),
             "Terminal Origen": ests[0],
             "Terminal Destino": ests[-1],
-            "Peso Operativo": PESOS_LINEA_12.get(ln, 1.0)
+            "Peso Operativo": float(PESOS_LINEA_12.get(ln, 1.0))
         }
         for ln, ests in RED_12_LINEAS.items()
     ])
-    st.dataframe(df_resumen_12, width="stretch", hide_index=True)
+
+    def _color_peso_operativo(val):
+        try:
+            v = float(val)
+        except (TypeError, ValueError):
+            return ""
+        if v >= 1.10:
+            return "background-color: #FEE2E2; color: #991B1B; font-weight: 700;"
+        if v >= 0.85:
+            return "background-color: #FEF3C7; color: #92400E; font-weight: 700;"
+        return "background-color: #DCFCE7; color: #166534; font-weight: 700;"
+
+    estilo_resumen_12 = (
+        df_resumen_12.style
+        .map(_color_peso_operativo, subset=["Peso Operativo"])
+        .format({"Peso Operativo": "{:.2f}"})
+    )
+
+    st.dataframe(estilo_resumen_12, width="stretch", hide_index=True)
+    st.caption(
+        "Semáforo de Peso Operativo (multiplicador de escala por línea): "
+        "🔴 **Rojo (≥ 1.10):** Mayor peso / alta demanda (Líneas 1, 2, 3 y 12) • "
+        "🟡 **Amarillo (0.85 – 1.09):** Peso medio (Líneas 5, 7, 8, 9, A y B) • "
+        "🟢 **Verde (< 0.85):** Menor afluencia relativa (Líneas 4 y 6)."
+    )
 
     resumen_t7 = (
         "=== 1. PARA QUE SIRVE EL PROYECTO ===\n"

@@ -295,7 +295,8 @@ def _construir_red_12_lineas_cached(
     dias_futuro: int,
     cal_caida: float,
     cal_ady: float,
-    cal_cer: float
+    cal_cer: float,
+    dias_hist: int = 30
 ):
     h_eff = dt.time(hour=min(23, h_min_total // 60), minute=min(59, h_min_total % 60))
     lineas_objetivo = list(RED_12_LINEAS.keys()) if linea_sel == "Todas las Lineas (12 Lineas)" else [linea_sel]
@@ -310,10 +311,8 @@ def _construir_red_12_lineas_cached(
             etiqueta_col = est_n if linea_sel != "Todas las Lineas (12 Lineas)" else f"{est_n} ({ln})"
             estaciones_lista.append((ln, est_n, etiqueta_col))
 
-    if hist_index_tuple:
-        idx_hist = pd.DatetimeIndex(pd.to_datetime(list(hist_index_tuple)))
-    else:
-        idx_hist = pd.date_range(end=pd.Timestamp(f_calc) - pd.Timedelta(days=1), periods=90, freq="D")
+    n_hist = max(7, min(180, int(dias_hist)))
+    idx_hist = pd.date_range(end=pd.Timestamp(f_calc) - pd.Timedelta(days=1), periods=n_hist, freq="D")
 
     p_dict = {}
     for pos_i, (ln, est_n, col_nom) in enumerate(estaciones_lista):
@@ -379,7 +378,8 @@ def construir_red_12_lineas(
     fecha_ref: dt.date | None = None,
     hora_ref: dt.time | None = None,
     modo_tiempo_real: bool = False,
-    dias_futuro: int = 28
+    dias_futuro: int = 28,
+    dias_hist: int = 30
 ):
     ahora = dt.datetime.now().replace(second=0, microsecond=0)
     f_eff = ahora.date() if (modo_tiempo_real or fecha_ref is None) else fecha_ref
@@ -398,7 +398,7 @@ def construir_red_12_lineas(
     h_mins = h_eff.hour * 60 + h_eff.minute
 
     p_red, pr_red, orden_red, cal_red = _construir_red_12_lineas_cached(
-        hist_tup, linea_sel, f_calc, h_mins, dias_futuro, caida, f_ady, f_cer
+        hist_tup, linea_sel, f_calc, h_mins, dias_futuro, caida, f_ady, f_cer, dias_hist
     )
     return p_red, pr_red, orden_red, cal_red, f_calc, h_eff
 
@@ -894,10 +894,15 @@ st.sidebar.markdown(
 
 linea_activa = "Todas las Lineas (12 Lineas)"
 estacion_activa = "Todas las Estaciones"
-modo_tr_global = False
+modo_tr_global = bool(st.session_state.get("modo_tr_t1", False))
 ahora_real = dt.datetime.now().replace(second=0, microsecond=0)
-fecha_red = max(FECHA_MIN_CAL, ahora_real.date())
-hora_red = ahora_real.time()
+
+if modo_tr_global:
+    fecha_red = max(FECHA_MIN_CAL, ahora_real.date())
+    hora_red = ahora_real.time()
+else:
+    fecha_red = st.session_state.get("fecha_esp_t1", max(FECHA_MIN_CAL, ahora_real.date()))
+    hora_red = st.session_state.get("hora_esp_t1", ahora_real.time())
 
 pd_ = 90
 pm_ = 25
@@ -963,13 +968,19 @@ def grafica_con_banda(h, df_pron):
         pron_df.index.name = "fecha"
         pron_df = pron_df.reset_index().assign(serie="Pronostico")
 
+        if not hist_df.empty and not pron_df.empty:
+            ultimo_hist = hist_df.iloc[[-1]].copy()
+            ultimo_hist["serie"] = "Pronostico"
+            ultimo_hist["bajo"] = ultimo_hist["personas"] * 0.88
+            ultimo_hist["alto"] = ultimo_hist["personas"] * 1.12
+            pron_df = pd.concat([ultimo_hist, pron_df], ignore_index=True)
+
         d = pd.concat([hist_df, pron_df], ignore_index=True)
+        d["fecha"] = pd.to_datetime(d["fecha"])
         d["etiqueta"] = d["fecha"].map(lambda x: f"{extras.ABR[x.day_of_week]} {x:%d/%m}")
         d["valor_txt"] = d["personas"].map(lambda v: f"{v:,.0f}" if pd.notna(v) else "")
 
-        dias = "['dom','lun','mar','mie','jue','vie','sab'][day(datum.value)]"
-        meses = "['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'][month(datum.value)]"
-        x = alt.X("fecha:T", title="Fecha de operacion", axis=alt.Axis(labelExpr=f"{dias} + ' ' + date(datum.value) + ' ' + {meses}", labelAngle=-45))
+        x = alt.X("fecha:T", title="Fecha de operacion", axis=alt.Axis(format="%a %d %b", labelAngle=-40))
 
         banda = (
             alt.Chart(pron_df.dropna(subset=["bajo", "alto"]))
@@ -1004,9 +1015,8 @@ def grafica_comparativa(df_comp):
     try:
         import altair as alt
         d = df_comp.reset_index().melt("fecha", var_name="estacion", value_name="personas").dropna()
-        dias = "['dom','lun','mar','mie','jue','vie','sab'][day(datum.value)]"
-        meses = "['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'][month(datum.value)]"
-        x = alt.X("fecha:T", title="Fecha proyectada", axis=alt.Axis(labelExpr=f"{dias} + ' ' + date(datum.value) + ' ' + {meses}", labelAngle=-45))
+        d["fecha"] = pd.to_datetime(d["fecha"])
+        x = alt.X("fecha:T", title="Fecha proyectada", axis=alt.Axis(format="%a %d %b", labelAngle=-40))
         chart = (
             alt.Chart(d)
             .mark_line(point=True, strokeWidth=2.5)
@@ -1128,6 +1138,7 @@ def grafica_simulador_cierre(df_sim: pd.DataFrame, orden_est: list[str]):
 p_base, pr_base_raw, met, sint, ev, cal_base, t_prep = preparar(ruta_efectiva)
 
 linea_trabajo = st.session_state.get("lin_t1", linea_activa if linea_activa in RED_12_LINEAS else linea_activa)
+dias_hist_cfg = int(st.session_state.get("nh_pron", 30))
 
 p, pr_raw, orden, cal, f_act_red, h_act_red = construir_red_12_lineas(
     p_base=p_base,
@@ -1138,7 +1149,8 @@ p, pr_raw, orden, cal, f_act_red, h_act_red = construir_red_12_lineas(
     fecha_ref=fecha_red,
     hora_ref=hora_red,
     modo_tiempo_real=modo_tr_global,
-    dias_futuro=28
+    dias_futuro=28,
+    dias_hist=dias_hist_cfg
 )
 
 pr = aplicar_pico_extra(pr_raw, pico_extra_pct, estacion_pico)
@@ -1250,7 +1262,7 @@ with t1:
     st.markdown(
         '<div class="section-card">'
         '<div class="section-title">Modelado Predictivo de Demanda por Linea y Estacion</div>'
-        '<div class="section-sub">Al elegir una linea se selecciona automaticamente su estacion con mayor afluencia. Usa el calendario para elegir cualquier fecha.</div>'
+        '<div class="section-sub">Elige la linea, la estacion y selecciona una fecha y hora especifica o activa Tiempo real.</div>'
         '</div>',
         unsafe_allow_html=True
     )
@@ -1259,10 +1271,55 @@ with t1:
     idx_lin_t1 = lista_lineas_12.index(linea_trabajo) if linea_trabajo in lista_lineas_12 else 0
     c_lin1, c_est, s1, s2 = st.columns([1.1, 1.3, 1, 1])
     linea_t1 = c_lin1.selectbox("Linea del Metro", lista_lineas_12, index=idx_lin_t1, key="lin_t1")
-    nh = s1.slider("Ventana historica (dias)", 7, 120, 14, key="nh_pron")
+    nh = s1.slider("Ventana historica (dias)", 7, 120, 30, key="nh_pron")
     npn = s2.slider("Horizonte de pronostico (dias)", 7, 90, 28, key="np_pron")
 
-    p_t1, pr_t1, orden_t1, _, _, _ = construir_red_12_lineas(p_base, pr_base_raw, ev, cal_base, linea_t1, fecha_red, hora_red, modo_tr_global, npn)
+    c_tr, c_f_esp, c_h_esp, c_ref_tr = st.columns([1.15, 1.15, 1.0, 0.9])
+    modo_tr_t1 = c_tr.toggle("Tiempo real (fecha y hora actual)", value=bool(st.session_state.get("modo_tr_t1", False)), key="modo_tr_t1")
+    ahora_t1 = dt.datetime.now().replace(second=0, microsecond=0)
+
+    if modo_tr_t1:
+        dia_sel_t1 = max(FECHA_MIN_CAL, ahora_t1.date())
+        hora_sel_t1 = ahora_t1.time()
+        c_f_esp.date_input(
+            "Fecha en tiempo real",
+            value=dia_sel_t1,
+            min_value=FECHA_MIN_CAL,
+            max_value=FECHA_MAX_CAL,
+            format="DD/MM/YYYY",
+            disabled=True,
+            key="dia_tr_disp_t1"
+        )
+        c_h_esp.time_input(
+            "Hora en tiempo real",
+            value=hora_sel_t1,
+            disabled=True,
+            key="hora_tr_disp_t1"
+        )
+        if c_ref_tr.button("Actualizar hora", key="btn_ref_tr_t1", width="stretch"):
+            st.rerun()
+    else:
+        dia_sel_t1 = c_f_esp.date_input(
+            "Fecha especifica",
+            value=max(FECHA_MIN_CAL, st.session_state.get("fecha_esp_t1", ahora_t1.date())),
+            min_value=FECHA_MIN_CAL,
+            max_value=FECHA_MAX_CAL,
+            format="DD/MM/YYYY",
+            key="fecha_esp_t1"
+        )
+        hora_sel_t1 = c_h_esp.time_input(
+            "Hora especifica",
+            value=st.session_state.get("hora_esp_t1", ahora_t1.time()),
+            key="hora_esp_t1"
+        )
+        if c_ref_tr.button("Usar ahora", key="btn_ahora_t1", width="stretch"):
+            st.session_state["fecha_esp_t1"] = max(FECHA_MIN_CAL, ahora_t1.date())
+            st.session_state["hora_esp_t1"] = ahora_t1.time()
+            st.rerun()
+
+    p_t1, pr_t1, orden_t1, _, f_eff_t1, h_eff_t1 = construir_red_12_lineas(
+        p_base, pr_base_raw, ev, cal_base, linea_t1, dia_sel_t1, hora_sel_t1, modo_tr_t1, npn, dias_hist=nh
+    )
     pr_t1 = aplicar_pico_extra(pr_t1, pico_extra_pct, estacion_pico)
 
     estaciones_t1 = RED_12_LINEAS[linea_t1]
@@ -1274,44 +1331,40 @@ with t1:
 
     fe = pr_t1[pr_t1.estacion == est].set_index("fecha").head(npn)
     grafica_con_banda(p_t1[est].tail(nh), fe)
-    st.caption(f"Estacion con mayor afluencia en **{linea_t1}**: **{est_mas_afluencia_t1}** ({ranking_t1.iloc[0]:,.0f} pas./dia)")
+    modo_etiqueta_t1 = "Tiempo real" if modo_tr_t1 else "Fecha y hora especificas"
+    st.caption(
+        f"**{modo_etiqueta_t1}:** {f_eff_t1:%d/%m/%Y} a las {h_eff_t1:%H:%M} • "
+        f"Estacion con mayor afluencia en **{linea_t1}**: **{est_mas_afluencia_t1}** ({ranking_t1.iloc[0]:,.0f} pas./dia)"
+    )
 
     st.markdown("---")
-    c_dia, c_met1, c_met2, c_met3, c_met4 = st.columns([1.15, 1, 1, 1, 1])
-    dia_cal = c_dia.date_input(
-        "Calendario de consulta",
-        value=max(FECHA_MIN_CAL, fecha_red),
-        min_value=FECHA_MIN_CAL,
-        max_value=FECHA_MAX_CAL,
-        format="DD/MM/YYYY",
-        key="dia_pron_cal"
-    )
+    _, c_met1, c_met2, c_met3, c_met4 = st.columns([0.15, 1, 1, 1, 1])
     pos_r_t1 = estaciones_t1.index(est)
     tot_r_t1 = len(estaciones_t1)
-    p_val_c, b_val_c, a_val_c, _ = calcular_pronostico_fecha_estacion(
+    p_val_c, b_val_c, a_val_c, f_hora_calc = calcular_pronostico_fecha_estacion(
         linea_nom=linea_t1,
         est_nom=est,
         pos_real=pos_r_t1,
         total_e=tot_r_t1,
-        fecha_obj=dia_cal,
-        hora_obj=h_act_red,
+        fecha_obj=f_eff_t1,
+        hora_obj=h_eff_t1,
         pr_base=pr_base_raw,
         usar_base_linea_b=False,
-        d_idx_ref=max(0, (dia_cal - FECHA_MIN_CAL).days),
+        d_idx_ref=max(0, (f_eff_t1 - FECHA_MIN_CAL).days),
         salto_extra=pos_r_t1
     )
     umbral_est = float(p_t1[est].quantile(pd_ / 100))
     pct_umbral = (p_val_c / umbral_est * 100) if umbral_est else 0.0
     serie_est = p_t1[est].dropna()
-    dow_sel = pd.Timestamp(dia_cal).day_of_week
+    dow_sel = pd.Timestamp(f_eff_t1).day_of_week
     prom_mismo_dia = float(serie_est[serie_est.index.day_of_week == dow_sel].mean())
     delta_dia_pct = ((p_val_c - prom_mismo_dia) / prom_mismo_dia * 100) if prom_mismo_dia else 0.0
     prom_ult7 = float(serie_est.tail(7).mean()) if len(serie_est) >= 7 else float(serie_est.mean())
     prom_prox7 = float(fe["pronostico"].head(7).mean())
     tend_7d = ((prom_prox7 - prom_ult7) / prom_ult7 * 100) if prom_ult7 else 0.0
 
-    c_met1.metric(f"Demanda Estimada ({est})", f"{p_val_c:,.0f} pas.", f"Fecha: {dia_cal:%d/%m/%Y}")
-    c_met2.metric("Banda de Confianza (80%)", f"{b_val_c:,.0f} - {a_val_c:,.0f}", "Limite inferior / superior")
+    c_met1.metric(f"Demanda Estimada ({est})", f"{p_val_c:,.0f} pas.", f"{f_eff_t1:%d/%m/%Y} • {h_eff_t1:%H:%M}")
+    c_met2.metric("Banda de Confianza (80%)", f"{b_val_c:,.0f} - {a_val_c:,.0f}", f"Factor hora ({h_eff_t1:%H:%M}): {f_hora_calc:.2f}")
     c_met3.metric(f"Vs. {extras.ABR[dow_sel].capitalize()} Prom.", f"{delta_dia_pct:+.1f}%", f"Umbral P{pd_}: {pct_umbral:.0f}%")
     c_met4.metric("Tendencia 7d vs. Prev. 7d", f"{tend_7d:+.1f}%", f"Prox 7d: {prom_prox7:,.0f} pas.")
 
@@ -1325,8 +1378,9 @@ with t1:
 
     resumen_t1 = (
         f"Seccion: Pronostico y Comparativa | Linea: {linea_t1} | Estacion: {est}\n"
+        f"Modo: {modo_etiqueta_t1} | Fecha y hora: {f_eff_t1:%d/%m/%Y} {h_eff_t1:%H:%M}\n"
         f"Estacion con mayor afluencia en {linea_t1}: {est_mas_afluencia_t1} ({ranking_t1.iloc[0]:,.0f} pas./dia)\n"
-        f"Fecha consultada: {dia_cal:%d/%m/%Y} | Demanda estimada: {p_val_c:,.0f} pas. | Banda 80%: {b_val_c:,.0f} - {a_val_c:,.0f}"
+        f"Demanda estimada: {p_val_c:,.0f} pas. | Banda 80%: {b_val_c:,.0f} - {a_val_c:,.0f}"
     )
     botones_descarga_seccion("pronostico_afluencia", f"Pronostico y Afluencia - {linea_t1} ({est})", resumen_t1, fe["pronostico"], tabla_exp, incluir_grafica=True)
 

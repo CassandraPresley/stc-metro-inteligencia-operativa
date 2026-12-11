@@ -781,7 +781,7 @@ with col_txt:
 st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
 
 # ---------------------------------------------------------
-# BARRA LATERAL: SELECCION DE LINEA, ESTACION Y CALENDARIO
+# BARRA LATERAL
 # ---------------------------------------------------------
 st.sidebar.markdown(
     '<div style="padding:8px 0px 14px 0px;border-bottom:1px solid #30363D;margin-bottom:14px;">'
@@ -791,43 +791,12 @@ st.sidebar.markdown(
     unsafe_allow_html=True
 )
 
-st.sidebar.markdown("**Seleccion de Linea y Fecha**")
-opciones_linea_global = ["Todas las Lineas (12 Lineas)"] + list(RED_12_LINEAS.keys())
-linea_activa = st.sidebar.selectbox("Linea del Metro", opciones_linea_global, index=0, key="linea_global_12")
-
-if linea_activa == "Todas las Lineas (12 Lineas)":
-    estaciones_disponibles = ["Todas las Estaciones"] + sorted({e for lst in RED_12_LINEAS.values() for e in lst})
-else:
-    estaciones_disponibles = ["Todas las Estaciones"] + RED_12_LINEAS[linea_activa]
-
-if "estacion_global_12" in st.session_state and st.session_state["estacion_global_12"] not in estaciones_disponibles:
-    st.session_state["estacion_global_12"] = "Todas las Estaciones"
-
-estacion_activa = st.sidebar.selectbox("Estacion del Metro", estaciones_disponibles, key="estacion_global_12")
-
-modo_tr_global = st.sidebar.toggle("Tiempo real (ahora)", value=False, key="modo_tr_global")
+linea_activa = "Todas las Lineas (12 Lineas)"
+estacion_activa = "Todas las Estaciones"
+modo_tr_global = False
 ahora_real = dt.datetime.now().replace(second=0, microsecond=0)
-fecha_def_red = max(FECHA_MIN_CAL, ahora_real.date())
-fecha_red = st.sidebar.date_input(
-    "Calendario (desde 02/08/26)",
-    value=ahora_real.date() if modo_tr_global else fecha_def_red,
-    min_value=FECHA_MIN_CAL,
-    max_value=FECHA_MAX_CAL,
-    format="DD/MM/YYYY",
-    disabled=modo_tr_global,
-    key="fecha_red_global"
-)
-hora_red = st.sidebar.time_input(
-    "Hora de simulacion",
-    value=ahora_real.time(),
-    disabled=modo_tr_global,
-    key="hora_red_global"
-)
-
-if modo_tr_global:
-    st.sidebar.success(f"🕒 Activo: {ahora_real:%d/%m/%Y %H:%M}")
-    if st.sidebar.button("🔄 Actualizar hora actual", key="btn_refrescar_tr", width="stretch"):
-        st.rerun()
+fecha_red = max(FECHA_MIN_CAL, ahora_real.date())
+hora_red = ahora_real.time()
 
 st.sidebar.markdown("**Identificacion del Proyecto**")
 st.sidebar.caption("• **Folio Tecnico:** 12336\n• **Cobertura:** 12 Lineas y Estaciones\n• **Area:** Soporte Tecnico y Desarrollo de Software")
@@ -1117,12 +1086,6 @@ if modo_presentacion:
     )
 elif sint:
     st.info("ℹ️ **Aviso de Fuente de Datos:** No se detecto el CSV en la ruta configurada; operando con serie calibrada de respaldo.")
-
-if modo_tr_global:
-    st.info(
-        f"🕒 **Modo Tiempo Real Activo:** Simulando con la fecha y hora actuales del sistema "
-        f"(**{f_act_red:%d/%m/%Y}** a las **{h_act_red:%H:%M}**). Los campos manuales de calendario y hora están deshabilitados."
-    )
 
 if pico_extra_pct > 0:
     zona_txt = f"en **{estacion_pico}**" if estacion_pico else f"en **{linea_trabajo}**"

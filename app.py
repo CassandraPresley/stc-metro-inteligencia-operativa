@@ -1516,44 +1516,104 @@ with t6:
         unsafe_allow_html=True
     )
 
-    f0_i, f1_i = pr_vista.fecha.min().date(), pr_vista.fecha.max().date()
-    r1, r2 = st.columns([1, 1])
-    rgi = r1.date_input("Periodo del dictamen ejecutivo", (f0_i, min(f1_i, f0_i + dt.timedelta(days=13))), min_value=f0_i, max_value=f1_i, format="DD/MM/YYYY", key="inf_fechas")
-    inc = r2.checkbox("Anexar escenario activo del simulador de cierres", value=escenario is not None, disabled=escenario is None, key="inf_esc")
+    lista_lineas_6 = list(RED_12_LINEAS.keys())
+    idx_lin_6 = lista_lineas_6.index(linea_trabajo) if linea_trabajo in lista_lineas_6 else 0
+    c6_l, c6_e, c6_f, c6_chk = st.columns([1.1, 1.3, 1.3, 1.1])
+    linea_t6 = c6_l.selectbox("Linea del Metro", lista_lineas_6, index=idx_lin_6, key="rep_lin_6")
+    opciones_est_6 = ["Todas las Estaciones"] + RED_12_LINEAS[linea_t6]
+    est_t6 = c6_e.selectbox("Estacion especifica", opciones_est_6, index=0, key=f"rep_est_6_{linea_t6}")
+
+    p_t6, pr_t6, orden_t6, _, _, _ = construir_red_12_lineas(
+        p_base, pr_base_raw, ev, cal_base, linea_t6, fecha_red, hora_red, modo_tr_global, 28
+    )
+    pr_t6 = aplicar_pico_extra(pr_t6, pico_extra_pct, estacion_pico)
+    sem_t6 = extras.semaforo(p_t6, pr_t6, pd_ / 100, pm_ / 100)
+
+    if est_t6 != "Todas las Estaciones":
+        pr_rep = pr_t6[pr_t6["estacion"] == est_t6].copy()
+        sem_rep = sem_t6[sem_t6["estacion"] == est_t6].copy()
+    else:
+        pr_rep = pr_t6.copy()
+        sem_rep = sem_t6.copy()
+
+    f0_i, f1_i = pr_rep.fecha.min().date(), pr_rep.fecha.max().date()
+    rgi = c6_f.date_input(
+        "Periodo del dictamen ejecutivo",
+        (f0_i, min(f1_i, f0_i + dt.timedelta(days=13))),
+        min_value=f0_i,
+        max_value=f1_i,
+        format="DD/MM/YYYY",
+        key="inf_fechas"
+    )
+    inc = c6_chk.checkbox(
+        "Anexar escenario activo del simulador de cierres",
+        value=escenario is not None,
+        disabled=escenario is None,
+        key="inf_esc"
+    )
     i0, i1 = rango_fechas(rgi)
 
-    top_est_txt = "\n".join(
-        f"  - {nombre_e}: {val_e:,.0f} pas./dia"
-        for nombre_e, val_e in prom_por_est.head(6).items()
+    pr_periodo = pr_rep[(pr_rep["fecha"] >= i0) & (pr_rep["fecha"] <= i1)].copy()
+    if pr_periodo.empty:
+        pr_periodo = pr_rep.copy()
+
+    sem_periodo = sem_rep[(sem_rep["fecha"] >= i0) & (sem_rep["fecha"] <= i1)].copy()
+    if sem_periodo.empty:
+        sem_periodo = sem_rep.copy()
+
+    afluencia_diaria_rep = pr_periodo.groupby("fecha")["pronostico"].sum()
+    prom_diario_rep = float(afluencia_diaria_rep.mean()) if not afluencia_diaria_rep.empty else 0.0
+    fecha_pico_rep = afluencia_diaria_rep.idxmax() if not afluencia_diaria_rep.empty else i0
+    val_pico_rep = float(afluencia_diaria_rep.max()) if not afluencia_diaria_rep.empty else 0.0
+    dia_pico_rep_fmt = f"{extras.ABR[pd.Timestamp(fecha_pico_rep).day_of_week]} {pd.Timestamp(fecha_pico_rep):%d/%m/%Y}"
+
+    prom_por_est_rep = pr_periodo.groupby("estacion")["pronostico"].mean().sort_values(ascending=False)
+    est_max_rep = prom_por_est_rep.index[0] if not prom_por_est_rep.empty else est_t6
+    est_max_val_rep = float(prom_por_est_rep.iloc[0]) if not prom_por_est_rep.empty else 0.0
+
+    ventanas_opt_rep = int(sem_periodo["mantenimiento"].str.startswith("🟢").sum()) if "mantenimiento" in sem_periodo.columns else 0
+    total_dos_rep = int((sem_periodo["dosificacion"] == "Si").sum()) if "dosificacion" in sem_periodo.columns else 0
+    top_dos_rep = (
+        sem_periodo[sem_periodo["dosificacion"] == "Si"]["estacion"].value_counts().head(3).index.tolist()
+        if "dosificacion" in sem_periodo.columns else []
     )
+
+    if est_t6 != "Todas las Estaciones":
+        top_est_txt = f"  - {est_t6} ({linea_t6}): {prom_diario_rep:,.0f} pas./dia (pico {val_pico_rep:,.0f} el {dia_pico_rep_fmt})"
+    else:
+        top_est_txt = "\n".join(
+            f"  - {nombre_e}: {val_e:,.0f} pas./dia"
+            for nombre_e, val_e in prom_por_est_rep.head(6).items()
+        ) or "  - Sin datos en el periodo"
+
     recomendacion_op = (
-        f"1. Programar intervenciones preventivas (🟢) en dias valle ({pm_}% percentil inferior) evitando fechas de pico como el {dia_pico_fmt}.\n"
+        f"1. Programar intervenciones preventivas (🟢) en dias valle ({pm_}% percentil inferior) evitando fechas de pico como el {dia_pico_rep_fmt}.\n"
         f"2. Preparar controles de acceso y dosificacion en estaciones con alerta por encima del percentil P{pd_}"
-        + (f" ({', '.join(top_dos_est)})." if top_dos_est else " conforme a la evolucion diaria.")
+        + (f" ({', '.join(top_dos_rep)})." if top_dos_rep else " conforme a la evolucion diaria.")
         + (f"\n3. Considerar plan de apoyo y rutas alternas ante escenario de cierre: {escenario['texto']}" if (inc and escenario) else "\n3. Mantener monitoreo continuo ante variaciones extraordinarias de demanda.")
     )
 
     nota_dictamen = (
         "=== 1. IDENTIFICACION DEL DICTAMEN ===\n"
-        f"Linea evaluada: {linea_trabajo} | Estacion de referencia: {estacion_activa}\n"
+        f"Linea evaluada: {linea_t6} | Estacion de referencia: {est_t6}\n"
         f"Periodo del dictamen: {i0:%d/%m/%Y} al {i1:%d/%m/%Y} | Fecha/Hora simulacion: {f_act_red:%d/%m/%Y} {h_act_red:%H:%M}\n"
         f"Parametros de control: Dosificacion P{pd_} | Mantenimiento {pm_}% | Pico Extraordinario +{pico_extra_pct}%\n\n"
         "=== 2. INDICADORES CLAVE DE DEMANDA Y OPERACION ===\n"
-        f"Afluencia diaria promedio proyectada: {prom_diario_linea:,.0f} pasajeros/dia\n"
-        f"Dia de mayor demanda: {dia_pico_fmt} ({val_pico:,.0f} pasajeros)\n"
-        f"Estacion de mayor afluencia: {est_max} ({linea_de_est_max} • {est_max_val:,.0f} pas./dia)\n"
-        f"Ventanas optimas de mantenimiento (🟢): {ventanas_opt} estacion-dia\n"
-        f"Alertas de dosificacion proyectadas (P{pd_}): {total_alertas_dos} eventos\n\n"
+        f"Afluencia diaria promedio proyectada: {prom_diario_rep:,.0f} pasajeros/dia\n"
+        f"Dia de mayor demanda: {dia_pico_rep_fmt} ({val_pico_rep:,.0f} pasajeros)\n"
+        f"Estacion de mayor afluencia: {est_max_rep} ({linea_t6} • {est_max_val_rep:,.0f} pas./dia)\n"
+        f"Ventanas optimas de mantenimiento (🟢): {ventanas_opt_rep} estacion-dia\n"
+        f"Alertas de dosificacion proyectadas (P{pd_}): {total_dos_rep} eventos\n\n"
         "=== 3. ESTACIONES CON MAYOR CARGA PROMEDIO ===\n"
         f"{top_est_txt}\n\n"
         "=== 4. RECOMENDACIONES OPERATIVAS ===\n"
         f"{recomendacion_op}"
     )
 
-    pr_periodo = pr_vista[(pr_vista["fecha"] >= i0) & (pr_vista["fecha"] <= i1)].copy()
-    pr_periodo["fecha"] = pd.to_datetime(pr_periodo["fecha"]).dt.strftime("%Y-%m-%d")
-    cols_tabla_t6 = [c for c in ["fecha", "linea", "estacion", "pronostico", "bajo", "alto"] if c in pr_periodo.columns]
-    tabla_t6_det = pr_periodo[cols_tabla_t6].rename(columns={
+    pr_tabla_6 = pr_periodo.copy()
+    pr_tabla_6["fecha"] = pd.to_datetime(pr_tabla_6["fecha"]).dt.strftime("%Y-%m-%d")
+    cols_tabla_t6 = [c for c in ["fecha", "linea", "estacion", "pronostico", "bajo", "alto"] if c in pr_tabla_6.columns]
+    tabla_t6_det = pr_tabla_6[cols_tabla_t6].rename(columns={
         "fecha": "Fecha",
         "linea": "Linea",
         "estacion": "Estacion",
@@ -1563,7 +1623,8 @@ with t6:
     })
 
     st.code(nota_dictamen, language="text")
-    botones_descarga_seccion("reporte_ejecutivo", f"Reporte Ejecutivo Operativo - {linea_trabajo}", nota_dictamen, None, tabla_t6_det, incluir_grafica=False)
+    etiqueta_rep_6 = f"{linea_t6} - {est_t6}" if est_t6 != "Todas las Estaciones" else linea_t6
+    botones_descarga_seccion("reporte_ejecutivo", f"Reporte Ejecutivo Operativo - {etiqueta_rep_6}", nota_dictamen, None, tabla_t6_det, incluir_grafica=False)
 
 with t7:
     st.markdown(

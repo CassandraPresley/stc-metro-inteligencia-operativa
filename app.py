@@ -798,18 +798,14 @@ ahora_real = dt.datetime.now().replace(second=0, microsecond=0)
 fecha_red = max(FECHA_MIN_CAL, ahora_real.date())
 hora_red = ahora_real.time()
 
+pd_ = 90
+pm_ = 25
+pico_extra_pct = 0
+estacion_pico = None
+
 st.sidebar.markdown("**Identificacion del Proyecto**")
 st.sidebar.caption("• **Folio Tecnico:** 12336\n• **Cobertura:** 12 Lineas y Estaciones\n• **Area:** Soporte Tecnico y Desarrollo de Software")
 modo_presentacion = st.sidebar.toggle("Modo Exposicion / Defensa", value=False)
-
-st.sidebar.markdown("---")
-st.sidebar.markdown("**Calibracion de Umbrales Operativos**")
-pd_ = st.sidebar.slider("Umbral de Dosificacion (Percentil anual)", 80, 99, 90)
-pm_ = st.sidebar.slider("Ventana de Mantenimiento (% dias valle)", 5, 50, 25)
-
-st.sidebar.markdown("**Escenario de Pico Extraordinario**")
-pico_extra_pct = st.sidebar.slider("Incremento simulado (%)", 0, 50, 0, step=5)
-alcance_pico = st.sidebar.selectbox("Alcance del pico", ["Todo el corredor / linea", "Estacion especifica"], key="alcance_pico")
 
 st.sidebar.markdown("---")
 st.sidebar.markdown("**Fuentes de Datos y Normatividad**")
@@ -1030,11 +1026,6 @@ def grafica_simulador_cierre(df_sim: pd.DataFrame, orden_est: list[str]):
 
 p_base, pr_base_raw, met, sint, ev, cal_base, t_prep = preparar(ruta_efectiva)
 
-estacion_pico = None
-if alcance_pico == "Estacion especifica" and pico_extra_pct > 0:
-    candidatas_pico = RED_12_LINEAS[linea_activa] if linea_activa != "Todas las Lineas (12 Lineas)" else sorted({e for lst in RED_12_LINEAS.values() for e in lst})
-    estacion_pico = st.sidebar.selectbox("Estacion afectada por el pico", candidatas_pico, key="est_pico_sel")
-
 linea_trabajo = st.session_state.get("lin_t1", linea_activa if linea_activa in RED_12_LINEAS else linea_activa)
 
 p, pr_raw, orden, cal, f_act_red, h_act_red = construir_red_12_lineas(
@@ -1086,10 +1077,6 @@ if modo_presentacion:
     )
 elif sint:
     st.info("ℹ️ **Aviso de Fuente de Datos:** No se detecto el CSV en la ruta configurada; operando con serie calibrada de respaldo.")
-
-if pico_extra_pct > 0:
-    zona_txt = f"en **{estacion_pico}**" if estacion_pico else f"en **{linea_trabajo}**"
-    st.warning(f"⚡ **Escenario de Pico Extraordinario Activo (+{pico_extra_pct}%):** Aplicado {zona_txt} sobre la serie base.")
 
 # ---------------------------------------------------------
 # INDICADORES CLAVE DE DESEMPENO

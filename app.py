@@ -625,18 +625,20 @@ def botones_descarga_seccion(
         )
 
 # ---------------------------------------------------------
-# ESTILOS INSTITUCIONALES (ALTO CONTRASTE Y LETRAS BLANCAS)
+# ESTILOS INSTITUCIONALES (RESPETA CLARO Y CAMBIA EN OSCURO)
 # ---------------------------------------------------------
+modo_oscuro_manual = st.sidebar.toggle("Modo oscuro (Dark)", value=False, key="toggle_dark_mode")
+
 st.markdown("""
 <style>
-.stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
-    background-color: #F4F6F9 !important;
+.stApp {
+    background-color: #F4F6F9;
     font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
-    color: #111827 !important;
+    color: #1F2937;
 }
 section[data-testid="stSidebar"] {
-    background-color: #1B1F24 !important;
-    color: #FFFFFF !important;
+    background-color: #1B1F24;
+    color: #E5E7EB;
     border-right: 1px solid #2D333B;
 }
 section[data-testid="stSidebar"] h1,
@@ -644,120 +646,51 @@ section[data-testid="stSidebar"] h2,
 section[data-testid="stSidebar"] h3,
 section[data-testid="stSidebar"] label,
 section[data-testid="stSidebar"] .stMarkdown,
-section[data-testid="stSidebar"] .stCaption,
-section[data-testid="stSidebar"] p,
-section[data-testid="stSidebar"] span {
-    color: #FFFFFF !important;
-    -webkit-text-fill-color: #FFFFFF !important;
+section[data-testid="stSidebar"] .stCaption {
+    color: #E5E7EB !important;
 }
 div[data-testid="stMetric"] {
-    background-color: #FFFFFF !important;
-    border: 1px solid #CBD5E1;
+    background-color: #FFFFFF;
+    border: 1px solid #E2E8F0;
     border-top: 4px solid #EE7C11;
     border-radius: 6px;
     padding: 13px 15px;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
 }
-div[data-testid="stMetricLabel"], div[data-testid="stMetricLabel"] * {
+div[data-testid="stMetricLabel"] {
     font-size: 11.5px !important;
     font-weight: 700 !important;
     text-transform: uppercase;
     letter-spacing: 0.4px;
-    color: #374151 !important;
+    color: #4B5563 !important;
 }
-div[data-testid="stMetricValue"], div[data-testid="stMetricValue"] * {
+div[data-testid="stMetricValue"] {
     color: #111827 !important;
     font-size: 22px !important;
     font-weight: 700 !important;
 }
 .stTabs [data-baseweb="tab-list"] {
     gap: 4px;
-    background-color: #1E2226 !important;
+    background-color: #1E2226;
     padding: 6px 10px 0px 10px;
     border-radius: 6px 6px 0 0;
     flex-wrap: wrap;
 }
-.stTabs [data-baseweb="tab"],
-.stTabs [data-baseweb="tab"] button,
-.stTabs [data-baseweb="tab"] div,
-.stTabs [data-baseweb="tab"] p,
-.stTabs [data-baseweb="tab"] span {
+.stTabs [data-baseweb="tab"] {
     height: 40px;
-    color: #FFFFFF !important;
-    -webkit-text-fill-color: #FFFFFF !important;
-    font-weight: 600 !important;
-    font-size: 13px !important;
-    opacity: 1 !important;
+    color: #D1D5DB !important;
+    font-weight: 500;
+    font-size: 13px;
+    border-radius: 4px 4px 0 0;
+    padding: 0 14px;
 }
-.stTabs [aria-selected="true"],
-.stTabs [aria-selected="true"] *,
-.stTabs [aria-selected="true"] button,
-.stTabs [aria-selected="true"] p,
-.stTabs [aria-selected="true"] span {
+.stTabs [aria-selected="true"] {
     background-color: #EE7C11 !important;
     color: #FFFFFF !important;
-    -webkit-text-fill-color: #FFFFFF !important;
-    font-weight: 700 !important;
-}
-button[data-testid="stBaseButton-secondary"],
-button[data-testid="stBaseButton-secondary"] *,
-button[data-testid="stBaseButton-primary"],
-button[data-testid="stBaseButton-primary"] *,
-.stButton > button,
-.stButton > button *,
-[data-testid="stDownloadButton"] button,
-[data-testid="stDownloadButton"] button * {
-    background-color: #1F2937 !important;
-    color: #FFFFFF !important;
-    -webkit-text-fill-color: #FFFFFF !important;
-    border: 1px solid #6B7280 !important;
-    font-weight: 600 !important;
-    opacity: 1 !important;
-}
-button[data-testid="stBaseButton-secondary"]:hover,
-button[data-testid="stBaseButton-secondary"]:hover *,
-.stButton > button:hover,
-.stButton > button:hover *,
-[data-testid="stDownloadButton"] button:hover,
-[data-testid="stDownloadButton"] button:hover * {
-    background-color: #EE7C11 !important;
-    color: #FFFFFF !important;
-    -webkit-text-fill-color: #FFFFFF !important;
-    border-color: #EE7C11 !important;
-}
-[data-testid="stChatInput"],
-[data-testid="stChatInput"] > div,
-[data-testid="stChatInput"] textarea,
-[data-testid="stChatInputTextArea"],
-[data-testid="stChatInput"] input {
-    background-color: #1F2937 !important;
-    color: #FFFFFF !important;
-    -webkit-text-fill-color: #FFFFFF !important;
-    caret-color: #FFFFFF !important;
-    opacity: 1 !important;
-}
-[data-testid="stChatInput"] textarea::placeholder,
-[data-testid="stChatInputTextArea"]::placeholder {
-    color: #E5E7EB !important;
-    -webkit-text-fill-color: #E5E7EB !important;
-    opacity: 1 !important;
-}
-[data-testid="stChatMessage"],
-[data-testid="stChatMessage"] p,
-[data-testid="stChatMessage"] li,
-[data-testid="stChatMessage"] span,
-[data-testid="stChatMessage"] strong,
-[data-testid="stChatMessage"] div {
-    color: #111827 !important;
-    -webkit-text-fill-color: #111827 !important;
-}
-[data-testid="stChatMessage"] {
-    background-color: #FFFFFF !important;
-    border: 1px solid #CBD5E1 !important;
-    border-radius: 8px !important;
+    font-weight: 600;
 }
 .section-card {
-    background-color: #FFFFFF !important;
+    background-color: #FFFFFF;
     border: 1px solid #E2E8F0;
     border-radius: 6px;
     padding: 16px 20px;
@@ -767,14 +700,14 @@ button[data-testid="stBaseButton-secondary"]:hover *,
 .section-title {
     font-size: 15px;
     font-weight: 700;
-    color: #111827 !important;
+    color: #111827;
     border-left: 4px solid #EE7C11;
     padding-left: 10px;
     margin-bottom: 5px;
 }
 .section-sub {
     font-size: 13px;
-    color: #374151 !important;
+    color: #4B5563;
     margin-bottom: 2px;
 }
 .corridor-bar {
@@ -815,6 +748,66 @@ button[data-testid="stBaseButton-secondary"]:hover *,
 }
 </style>
 """, unsafe_allow_html=True)
+
+_CSS_MODO_OSCURO = """
+<style>
+.stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
+    background-color: #0E1117 !important;
+    color: #F9FAFB !important;
+}
+.section-card, div[data-testid="stMetric"], [data-testid="stChatMessage"] {
+    background-color: #161B22 !important;
+    border-color: #30363D !important;
+    color: #F9FAFB !important;
+}
+.section-title, .section-sub,
+div[data-testid="stMetricLabel"], div[data-testid="stMetricLabel"] *,
+div[data-testid="stMetricValue"], div[data-testid="stMetricValue"] *,
+[data-testid="stChatMessage"] p, [data-testid="stChatMessage"] li,
+[data-testid="stChatMessage"] span, [data-testid="stChatMessage"] strong {
+    color: #F9FAFB !important;
+    -webkit-text-fill-color: #F9FAFB !important;
+}
+.stTabs [data-baseweb="tab"], .stTabs [data-baseweb="tab"] * {
+    color: #F9FAFB !important;
+    -webkit-text-fill-color: #F9FAFB !important;
+}
+button[data-testid="stBaseButton-secondary"], button[data-testid="stBaseButton-secondary"] *,
+.stButton > button, .stButton > button *,
+[data-testid="stDownloadButton"] button, [data-testid="stDownloadButton"] button * {
+    background-color: #21262D !important;
+    color: #FFFFFF !important;
+    -webkit-text-fill-color: #FFFFFF !important;
+    border-color: #484F58 !important;
+}
+button[data-testid="stBaseButton-secondary"]:hover, button[data-testid="stBaseButton-secondary"]:hover *,
+.stButton > button:hover, .stButton > button:hover *,
+[data-testid="stDownloadButton"] button:hover, [data-testid="stDownloadButton"] button:hover * {
+    background-color: #EE7C11 !important;
+    color: #FFFFFF !important;
+    -webkit-text-fill-color: #FFFFFF !important;
+    border-color: #EE7C11 !important;
+}
+[data-testid="stChatInput"], [data-testid="stChatInput"] > div,
+[data-testid="stChatInput"] textarea, [data-testid="stChatInputTextArea"] {
+    background-color: #1F2937 !important;
+    color: #FFFFFF !important;
+    -webkit-text-fill-color: #FFFFFF !important;
+    caret-color: #FFFFFF !important;
+}
+[data-testid="stChatInput"] textarea::placeholder,
+[data-testid="stChatInputTextArea"]::placeholder {
+    color: #E5E7EB !important;
+    -webkit-text-fill-color: #E5E7EB !important;
+    opacity: 1 !important;
+}
+</style>
+"""
+
+if modo_oscuro_manual:
+    st.markdown(_CSS_MODO_OSCURO, unsafe_allow_html=True)
+else:
+    st.markdown(f"<style>@media (prefers-color-scheme: dark) {{ {_CSS_MODO_OSCURO.replace('<style>', '').replace('</style>', '')} }}</style>", unsafe_allow_html=True)
 
 # ---------------------------------------------------------
 # ENCABEZADO INSTITUCIONAL

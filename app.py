@@ -625,7 +625,7 @@ def botones_descarga_seccion(
         )
 
 # ---------------------------------------------------------
-# ESTILOS INSTITUCIONALES (CLARO POR DEFECTO / OSCURO ACTIVO)
+# ESTILOS INSTITUCIONALES
 # ---------------------------------------------------------
 st.markdown("""
 <style>
@@ -746,69 +746,6 @@ div[data-testid="stMetricValue"] {
 }
 </style>
 """, unsafe_allow_html=True)
-
-_CSS_MODO_OSCURO = """
-<style>
-.stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"],
-.main, .block-container {
-    background-color: #0E1117 !important;
-    color: #F9FAFB !important;
-}
-.section-card, div[data-testid="stMetric"], [data-testid="stChatMessage"],
-[data-testid="stExpander"], [data-testid="stDataFrame"] {
-    background-color: #161B22 !important;
-    border-color: #30363D !important;
-    color: #F9FAFB !important;
-}
-.section-title, .section-sub,
-div[data-testid="stMetricLabel"], div[data-testid="stMetricLabel"] *,
-div[data-testid="stMetricValue"], div[data-testid="stMetricValue"] *,
-div[data-testid="stMetricDelta"], div[data-testid="stMetricDelta"] *,
-[data-testid="stChatMessage"] p, [data-testid="stChatMessage"] li,
-[data-testid="stChatMessage"] span, [data-testid="stChatMessage"] strong,
-.stMarkdown p, .stMarkdown li, .stMarkdown h1, .stMarkdown h2, .stMarkdown h3 {
-    color: #F9FAFB !important;
-    -webkit-text-fill-color: #F9FAFB !important;
-}
-.stTabs [data-baseweb="tab"], .stTabs [data-baseweb="tab"] * {
-    color: #F9FAFB !important;
-    -webkit-text-fill-color: #F9FAFB !important;
-}
-button[data-testid="stBaseButton-secondary"], button[data-testid="stBaseButton-secondary"] *,
-.stButton > button, .stButton > button *,
-[data-testid="stDownloadButton"] button, [data-testid="stDownloadButton"] button * {
-    background-color: #21262D !important;
-    color: #FFFFFF !important;
-    -webkit-text-fill-color: #FFFFFF !important;
-    border-color: #484F58 !important;
-}
-button[data-testid="stBaseButton-secondary"]:hover, button[data-testid="stBaseButton-secondary"]:hover *,
-.stButton > button:hover, .stButton > button:hover *,
-[data-testid="stDownloadButton"] button:hover, [data-testid="stDownloadButton"] button:hover * {
-    background-color: #EE7C11 !important;
-    color: #FFFFFF !important;
-    -webkit-text-fill-color: #FFFFFF !important;
-    border-color: #EE7C11 !important;
-}
-[data-testid="stChatInput"], [data-testid="stChatInput"] > div,
-[data-testid="stChatInput"] textarea, [data-testid="stChatInputTextArea"] {
-    background-color: #1F2937 !important;
-    color: #FFFFFF !important;
-    -webkit-text-fill-color: #FFFFFF !important;
-    caret-color: #FFFFFF !important;
-}
-[data-testid="stChatInput"] textarea::placeholder,
-[data-testid="stChatInputTextArea"]::placeholder {
-    color: #E5E7EB !important;
-    -webkit-text-fill-color: #E5E7EB !important;
-    opacity: 1 !important;
-}
-</style>
-"""
-
-modo_oscuro_manual = st.sidebar.toggle("Modo oscuro (Dark)", value=False, key="toggle_dark_mode")
-if modo_oscuro_manual:
-    st.markdown(_CSS_MODO_OSCURO, unsafe_allow_html=True)
 
 # ---------------------------------------------------------
 # ENCABEZADO INSTITUCIONAL

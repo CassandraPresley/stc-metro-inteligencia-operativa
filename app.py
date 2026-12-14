@@ -1,10 +1,37 @@
 import datetime as dt
 import hmac
+import inspect
 import io
 import os
 import time
 import pandas as pd
 import streamlit as st
+
+# ---------------------------------------------------------
+# CONFIGURACION DE PAGINA (DEBE IR ANTES DE OTROS ST.*)
+# ---------------------------------------------------------
+st.set_page_config(
+    page_title="STC Metro | Sistema de Inteligencia Operativa - Red 12 Lineas",
+    page_icon="🚇",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+
+def _st_kwargs_ancho(func, usar_ancho: bool = True) -> dict:
+    """Adapta use_container_width / width según la versión de Streamlit."""
+    if not usar_ancho:
+        return {}
+    try:
+        params = inspect.signature(func).parameters
+        if "use_container_width" in params:
+            return {"use_container_width": True}
+        if "width" in params:
+            return {"width": "stretch"}
+    except Exception:
+        pass
+    return {}
+
 
 # Importaciones locales tolerantes a fallos en entorno cloud
 try:
@@ -37,16 +64,6 @@ except Exception:
         def __init__(self, *args, **kwargs):
             pass
 
-
-# ---------------------------------------------------------
-# CONFIGURACION DE PAGINA Y RUTA BASE OFICIAL
-# ---------------------------------------------------------
-st.set_page_config(
-    page_title="STC Metro | Sistema de Inteligencia Operativa - Red 12 Lineas",
-    page_icon="🚇",
-    layout="wide",
-    initial_sidebar_state="expanded"
-)
 
 DIAS_ES = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
 ABR_ES = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"]
@@ -82,7 +99,7 @@ def verificar_acceso() -> bool:
         with st.form("form_login"):
             usuario_in = st.text_input("Usuario")
             pass_in = st.text_input("Contraseña", type="password")
-            entrar = st.form_submit_button("Iniciar sesión", width="stretch")
+            entrar = st.form_submit_button("Iniciar sesión", **_st_kwargs_ancho(st.form_submit_button))
 
         if entrar:
             user_ok = "ADMINISTRADOR"
@@ -378,7 +395,7 @@ def construir_bitacora_linea_estacion(linea_nom: str, estacion_sel: str = "Todas
             pos_r = ests_linea.index(e_n) if e_n in ests_linea else 0
             base_e = _demanda_base_estacion(linea_nom, e_n, pos_r, total_e)
             f_var = -0.44 + 0.24 * ((firma_ev + pos_r * 7) % 11) / 10.0
-            if "Virgen de Guadalupe" in causa_ev and ("Martin Carrera" in e_n or "La Villa" in e_n or "Deportivo 18 de Marzo" in e_n or "Misterios" in e_n or "Potrero" in e_n):
+            if "Virgen de Guadalupe" in causa_ev and any(k in e_n for k in ("Martin Carrera", "La Villa", "Deportivo 18 de Marzo", "Misterios", "Potrero")):
                 f_var = +0.28 + 0.14 * ((firma_ev + pos_r) % 5) / 4.0
             real_e = max(500.0, base_e * (1.0 + f_var))
             dif_e = real_e - base_e
@@ -863,8 +880,7 @@ def generar_docx_con_grafica(titulo: str, resumen: str, tabla_data: tuple, png_b
         out.seek(0)
         return out.read()
     except Exception:
-        fallback = f"{titulo}\n\n{resumen}".encode("utf-8")
-        return fallback
+        return f"{titulo}\n\n{resumen}".encode("utf-8")
 
 
 @st.cache_data(show_spinner=False)
@@ -953,7 +969,7 @@ def botones_descarga_seccion(
             file_name=f"{clave_sec}.docx",
             mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             key=f"dl_docx_{clave_sec}",
-            width="stretch"
+            **_st_kwargs_ancho(st.download_button)
         )
     with c_d2:
         st.download_button(
@@ -962,7 +978,7 @@ def botones_descarga_seccion(
             file_name=f"{clave_sec}.pdf",
             mime="application/pdf",
             key=f"dl_pdf_{clave_sec}",
-            width="stretch"
+            **_st_kwargs_ancho(st.download_button)
         )
 
 
@@ -1246,7 +1262,7 @@ logo_path = os.path.join(BASE_DIR, "stc logo.jpg")
 
 with col_img:
     if os.path.isfile(logo_path):
-        st.image(logo_path, width="stretch")
+        st.image(logo_path, **_st_kwargs_ancho(st.image))
     else:
         st.markdown(
             '<div style="background-color:#EE7C11;color:white;padding:26px;border-radius:8px;text-align:center;">'
@@ -1422,9 +1438,9 @@ def grafica_con_banda(h, df_pron, color_linea: str = "#EE7C11"):
             ]
         )
         guia = alt.Chart(d).mark_rule(color="gray", opacity=0.45).encode(x="fecha:T").transform_filter(cerca)
-        st.altair_chart(alt.layer(banda, linea, zona, guia, puntos, data=d).interactive(bind_y=False), width="stretch")
+        st.altair_chart(alt.layer(banda, linea, zona, guia, puntos, data=d).interactive(bind_y=False), **_st_kwargs_ancho(st.altair_chart))
     except Exception:
-        st.line_chart(pd.concat([h.rename("historico"), df_pron["pronostico"].rename("pronostico")], axis=1), width="stretch")
+        st.line_chart(pd.concat([h.rename("historico"), df_pron["pronostico"].rename("pronostico")], axis=1), **_st_kwargs_ancho(st.line_chart))
 
 
 def grafica_comparativa(df_comp, color_principal: str = "#EE7C11"):
@@ -1449,9 +1465,9 @@ def grafica_comparativa(df_comp, color_principal: str = "#EE7C11"):
             )
             .interactive(bind_y=False)
         )
-        st.altair_chart(chart, width="stretch")
+        st.altair_chart(chart, **_st_kwargs_ancho(st.altair_chart))
     except Exception:
-        st.line_chart(df_comp, width="stretch")
+        st.line_chart(df_comp, **_st_kwargs_ancho(st.line_chart))
 
 
 def grafica_pastel_participacion(df_pron: pd.DataFrame, modo: str = "estaciones", linea_ref: str = "Linea B"):
@@ -1487,7 +1503,7 @@ def grafica_pastel_participacion(df_pron: pd.DataFrame, modo: str = "estaciones"
         etiquetas = base.mark_text(radius=135, size=11, fontWeight="bold", color="#1F2937").encode(
             text=alt.condition(alt.datum.pct >= 5, "pct_txt:N", alt.value(""))
         )
-        st.altair_chart(pastel + etiquetas, width="stretch")
+        st.altair_chart(pastel + etiquetas, **_st_kwargs_ancho(st.altair_chart))
     except Exception:
         pass
 
@@ -1559,9 +1575,9 @@ def grafica_simulador_cierre(df_sim: pd.DataFrame, orden_est: list[str], color_l
             )
             .properties(height=360)
         )
-        st.altair_chart(chart, width="stretch")
+        st.altair_chart(chart, **_st_kwargs_ancho(st.altair_chart))
     except Exception:
-        st.bar_chart(df_sim.set_index("Estacion")[["Base", "Simulado"]], width="stretch")
+        st.bar_chart(df_sim.set_index("Estacion")[["Base", "Simulado"]], **_st_kwargs_ancho(st.bar_chart))
 
 
 p_base, pr_base_raw, met, sint, ev, cal_base, t_prep = preparar(ruta_efectiva)
@@ -1608,7 +1624,7 @@ if not modo_presentacion:
     st.sidebar.caption(f"**Origen de series:** {'BASE DE DATOS METRO.csv' if not sint else 'Serie calibrada de respaldo'}")
     st.sidebar.caption(f"**Tiempo de compilacion:** {t_prep} s")
 
-if st.sidebar.button("Cerrar sesión", width="stretch"):
+if st.sidebar.button("Cerrar sesión", **_st_kwargs_ancho(st.sidebar.button)):
     st.session_state["autenticado"] = False
     st.rerun()
 
@@ -1779,7 +1795,7 @@ with t1:
     tabla_exp = tabla_exp.reset_index().rename(columns={"index": "Fecha", "pronostico": "Pronostico", "bajo": "Limite Inferior", "alto": "Limite Superior"})
 
     with st.expander("Ver y exportar tabla detallada de pronostico numerico", expanded=False):
-        st.dataframe(tabla_exp, width="stretch", hide_index=True)
+        st.dataframe(tabla_exp, **_st_kwargs_ancho(st.dataframe), hide_index=True)
 
     resumen_t1 = (
         f"Seccion: Pronostico y Comparativa | Linea: {linea_t1} | Estacion: {est}\n"
@@ -1976,7 +1992,7 @@ with t3:
         st.info("No se registraron eventos o fechas festivas con los filtros seleccionados.")
         botones_descarga_seccion("bitacora_eventos", f"Bitacora de Eventos - {linea_t3}", "Sin eventos registrados para el filtro seleccionado.", pd.Series(dtype=float), None, incluir_grafica=True, color_hex=color_t3)
     else:
-        st.dataframe(df_ev_most, width="stretch", hide_index=True)
+        st.dataframe(df_ev_most, **_st_kwargs_ancho(st.dataframe), hide_index=True)
         serie_ev = df_ev_most.set_index("fecha")["impacto_pct"] if "impacto_pct" in df_ev_most.columns else pd.Series(dtype=float)
         etiqueta_t3 = f"{linea_t3} - {est_t3}" if est_t3 != "Todas las Estaciones" else linea_t3
         resumen_t3 = (
@@ -2058,7 +2074,7 @@ with t5:
 
     bc = st.columns(3)
     for i, ej in enumerate(ejemplos):
-        if bc[i % 3].button(ej, key=f"ej{i}", width="stretch"):
+        if bc[i % 3].button(ej, key=f"ej{i}", **_st_kwargs_ancho(st.button)):
             st.session_state["pend"] = ej
 
     q = st.chat_input("Formule una consulta sobre protocolos STC o indicadores de estaciones...", key="chat_q") or st.session_state.pop("pend", None)
@@ -2240,6 +2256,50 @@ with t7:
         "• app.py: Interfaz principal en Streamlit, panel de control lateral, paleta oficial de las 12 lineas, construccion de la red, visualizaciones "
         "(series con banda de confianza, comparativas, pastel, esquemas topologicos y simulador) y exportacion a .docx y .pdf.\n"
         "• modelo.py: Carga de datos historicos, entrenamiento y generacion de pronosticos con bandas de incertidumbre y calculo de alertas.\n"
-        "• extras.py: Pivoteo de series, d
-La vista previa solo muestra la primera parte del archivo Descárgalo para ver el resto.
-Analizando
+        "• extras.py: Pivoteo de series, deteccion de fechas festivas/eventos atipicos, semaforica de mantenimiento y calibracion de cierres.\n"
+        "• asistente.py y consultas.py: Recuperacion de protocolos operativos y consulta analitica de indicadores por estacion/linea."
+    )
+
+    st.markdown(
+        f'<div class="section-card">'
+        f'<div class="section-title">Propósito Operativo del Sistema</div>'
+        f'<div class="section-body-pre">{para_que_sirve_txt}</div>'
+        f'</div>'
+        f'<div class="section-card">'
+        f'<div class="section-title">Arquitectura Modular del Proyecto</div>'
+        f'<div class="section-body-pre">{como_esta_estructurado_txt}</div>'
+        f'</div>',
+        unsafe_allow_html=True
+    )
+
+    filas_cobertura = []
+    for ln_k, ests_k in RED_12_LINEAS.items():
+        cfg_k = obtener_estilo_linea(ln_k)
+        corresp_k = sum(1 for e_k in ests_k if obtener_conexion_red(e_k, ln_k))
+        filas_cobertura.append({
+            "Línea": ln_k,
+            "Color oficial": cfg_k["nombre"],
+            "Estaciones": len(ests_k),
+            "Correspondencias": corresp_k,
+            "Peso base": PESOS_LINEA_12.get(ln_k, 1.0)
+        })
+    df_cob = pd.DataFrame(filas_cobertura)
+    st.dataframe(df_cob, **_st_kwargs_ancho(st.dataframe), hide_index=True)
+
+    resumen_t7 = (
+        "=== FICHA TECNICA Y AUDITORIA (FOLIO 12336) ===\n"
+        f"{para_que_sirve_txt}\n\n"
+        f"{como_esta_estructurado_txt}\n\n"
+        f"Total de lineas cubiertas: {len(RED_12_LINEAS)} | Total de registros estacion-linea: {sum(len(v) for v in RED_12_LINEAS.values())}\n"
+        f"Modulos locales cargados: {_MODULOS_LOCALES_OK} | Modo respaldo sintetico: {sint} | Tiempo de preparacion: {t_prep} s"
+    )
+    botones_descarga_seccion("ficha_tecnica_auditoria", "Ficha Tecnica y Auditoria - STC Metro (12 Lineas)", resumen_t7, None, df_cob, incluir_grafica=False)
+
+
+st.markdown(
+    '<div class="footer-bar">'
+    '<span>STC Metro • Sistema de Inteligencia Operativa y Apoyo a la Decision (Red 12 Lineas)</span>'
+    '<span>Folio Tecnico: 12336 • Residencia Profesional</span>'
+    '</div>',
+    unsafe_allow_html=True
+)

@@ -579,7 +579,7 @@ def lista_cierre_md(sim_dict: dict, est_a: str, est_b: str, fecha_inicio: dt.dat
         )
     else:
         periodo_linea = (
-            f"* **Periodo de intervención:** **{f_ini:%d/%m/%Y}** (1 día — *del {f_ini:%d/%m/%Y} al {f_fin:%d/%m/%Y}*)\n"
+            f"* **Periodo de intervención:** **{f_ini:%d/%m/%Y}** (1 día — *del {f_ini:%d/%m/%Y} al {f_fin:%d/%m/%Y}* )\n"
             f"* **Demanda base del tramo:** {sim_dict['pasajeros_tramo_base']:,.0f} pasajeros/día\n"
             f"* **Retención / evasión estimada ({caida_pct:.0f}%):** {sim_dict['pasajeros_retenidos']:,.0f} pasajeros/día\n"
             f"* **Redistribución estimada:** {sim_dict['pasajeros_redistribuidos']:,.0f} pasajeros/día\n"

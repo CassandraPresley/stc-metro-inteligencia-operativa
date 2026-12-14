@@ -20,14 +20,6 @@ st.set_page_config(
 )
 
 
-def _ui_stretch(fn, *args, **kwargs):
-    """Compatibilidad segura entre versiones de Streamlit para ancho completo."""
-    try:
-        return fn(*args, use_container_width=True, **kwargs)
-    except TypeError:
-        return fn(*args, width="stretch", **kwargs)
-
-
 def verificar_acceso() -> bool:
     if st.session_state.get("autenticado"):
         return True
@@ -37,7 +29,7 @@ def verificar_acceso() -> bool:
         with st.form("form_login"):
             usuario_in = st.text_input("Usuario")
             pass_in = st.text_input("Contraseña", type="password")
-            entrar = _ui_stretch(st.form_submit_button, "Iniciar sesión")
+            entrar = st.form_submit_button("Iniciar sesión", use_container_width=True)
 
         if entrar:
             auth_cfg = st.secrets.get("auth", {}) if hasattr(st, "secrets") else {}
@@ -419,16 +411,14 @@ def obtener_pronostico_en_fecha(
     hora_ref: dt.time,
     pr_base: pd.DataFrame | None = None
 ) -> dict[str, float]:
-    ts_sel = pd.Timestamp(fecha_sel).normalize()
+    ts_sel = pd.Timestamp(fecha_sel)
+    sub = df_pron[pd.to_datetime(df_pron["fecha"]) == ts_sel]
     mapa_vals: dict[str, float] = {}
-    if df_pron is not None and not df_pron.empty and "fecha" in df_pron.columns and "estacion" in df_pron.columns:
-        fechas_norm = pd.to_datetime(df_pron["fecha"], errors="coerce").dt.normalize()
-        sub = df_pron[fechas_norm == ts_sel]
-        if not sub.empty:
-            s_grp = sub.groupby("estacion")["pronostico"].mean()
-            for e_col in orden_est:
-                if e_col in s_grp.index and pd.notna(s_grp.loc[e_col]):
-                    mapa_vals[e_col] = float(s_grp.loc[e_col])
+    if not sub.empty and "estacion" in sub.columns:
+        s_grp = sub.groupby("estacion")["pronostico"].mean()
+        for e_col in orden_est:
+            if e_col in s_grp.index:
+                mapa_vals[e_col] = float(s_grp.loc[e_col])
 
     if len(mapa_vals) < len(orden_est):
         total_e = len(orden_est)
@@ -455,14 +445,6 @@ def obtener_pronostico_en_fecha(
     return mapa_vals
 
 
-def _rango_indices_tramo(orden_est: list[str], est_a: str, est_b: str) -> tuple[int, int]:
-    if not orden_est:
-        return 0, 0
-    idx_a = orden_est.index(est_a) if est_a in orden_est else 0
-    idx_b = orden_est.index(est_b) if est_b in orden_est else len(orden_est) - 1
-    return min(idx_a, idx_b), max(idx_a, idx_b)
-
-
 def simular_cierre_seguro(
     df_pron: pd.DataFrame,
     orden_est: list[str],
@@ -484,7 +466,7 @@ def simular_cierre_seguro(
     f_cer = float(cal_cfg.get("factor_cercano", 1.08))
     h_eff = hora_ref or dt.datetime.now().time().replace(second=0, microsecond=0)
 
-    i_min, i_max = _rango_indices_tramo(orden_est, est_a, est_b)
+    i_min, i_max = sorted([orden_est.index(est_a), orden_est.index(est_b)])
     tramo_cerrado = orden_est[i_min:i_max + 1]
 
     adyacentes = []
@@ -579,7 +561,7 @@ def lista_cierre_md(sim_dict: dict, est_a: str, est_b: str, fecha_inicio: dt.dat
         )
     else:
         periodo_linea = (
-            f"* **Periodo de intervención:** **{f_ini:%d/%m/%Y}** (1 día — *del {f_ini:%d/%m/%Y} al {f_fin:%d/%m/%Y}* )\n"
+            f"* **Periodo de intervención:** **{f_ini:%d/%m/%Y}** (1 día — *del {f_ini:%d/%m/%Y} al {f_fin:%d/%m/%Y}*)\n"
             f"* **Demanda base del tramo:** {sim_dict['pasajeros_tramo_base']:,.0f} pasajeros/día\n"
             f"* **Retención / evasión estimada ({caida_pct:.0f}%):** {sim_dict['pasajeros_retenidos']:,.0f} pasajeros/día\n"
             f"* **Redistribución estimada:** {sim_dict['pasajeros_redistribuidos']:,.0f} pasajeros/día\n"
@@ -712,22 +694,43 @@ def generar_pdf_con_grafica(titulo: str, resumen: str, tabla_data: tuple, png_by
         tiene_tabla = bool(tabla_data and len(tabla_data) == 2 and tabla_data[0] and tabla_data[1])
 
         fig = plt.figure(figsize=(8.27, 11.69), dpi=120)
-        fig.text(0.06, 0.96, "STC METRO • SISTEMA DE INTELIGENCIA OPERATIVA (RED 12 LINEAS) • FOLIO 12336", fontsize=8.5, fontweight="bold", color="#EE7C11")
+        fig.text(
+            0.06,
+            0.96,
+            "STC METRO • SISTEMA DE INTELIGENCIA OPERATIVA (RED 12 LINEAS) • FOLIO 12336",
+            fontsize=8.5,
+            fontweight="bold",
+            color="#EE7C11"
+        )
         fig.text(0.06, 0.935, titulo, fontsize=12.5, fontweight="bold", color="#1E2226")
-        fig.text(0.06, 0.915, f"Fecha de emision: {dt.datetime.now():%d/%m/%Y %H:%M}", fontsize=8, color="#4B5563")
+        fig.text(
+            0.06,
+            0.915,
+            f"Fecha de emision: {dt.datetime.now():%d/%m/%Y %H:%M}",
+            fontsize=8,
+            color="#4B5563"
+        )
 
         if png_bytes:
-            resumen_corto = "\n".join(lineas_res[:22])
+            max_lineas_p1 = 22
+            resumen_corto = "\n".join(lineas_res[:max_lineas_p1])
             fig.text(0.06, 0.89, resumen_corto, fontsize=8, family="monospace", color="#1F2937", va="top")
+
             ax_img = fig.add_axes([0.08, 0.44, 0.84, 0.24])
-            img = Image.open(io.BytesIO(png_bytes))
-            ax_img.imshow(img)
+            with Image.open(io.BytesIO(png_bytes)) as img:
+                ax_img.imshow(img)
             ax_img.axis("off")
+
             if tiene_tabla:
                 cols, rows = tabla_data
                 ax_tbl = fig.add_axes([0.06, 0.05, 0.88, 0.34])
                 ax_tbl.axis("off")
-                tbl = ax_tbl.table(cellText=[list(r) for r in rows[:14]], colLabels=list(cols), loc="center", cellLoc="left")
+                tbl = ax_tbl.table(
+                    cellText=[list(r) for r in rows[:14]],
+                    colLabels=list(cols),
+                    loc="center",
+                    cellLoc="left"
+                )
                 tbl.auto_set_font_size(False)
                 tbl.set_fontsize(7)
                 tbl.scale(1, 1.2)
@@ -740,24 +743,45 @@ def generar_pdf_con_grafica(titulo: str, resumen: str, tabla_data: tuple, png_by
                 cols, rows = tabla_data
                 ax_tbl = fig.add_axes([0.06, 0.05, 0.88, 0.38])
                 ax_tbl.axis("off")
-                tbl = ax_tbl.table(cellText=[list(r) for r in rows[:16]], colLabels=list(cols), loc="center", cellLoc="left")
+                tbl = ax_tbl.table(
+                    cellText=[list(r) for r in rows[:16]],
+                    colLabels=list(cols),
+                    loc="center",
+                    cellLoc="left"
+                )
                 tbl.auto_set_font_size(False)
                 tbl.set_fontsize(7.2)
                 tbl.scale(1, 1.2)
 
-            if len(lineas_res) > max_lineas_p1:
-                pdf.savefig(fig)
-                plt.close(fig)
-                fig2 = plt.figure(figsize=(8.27, 11.69), dpi=120)
-                fig2.text(0.06, 0.95, f"{titulo} (Continuacion)", fontsize=11.5, fontweight="bold", color="#1E2226")
-                fig2.text(0.06, 0.90, "\n".join(lineas_res[max_lineas_p1:max_lineas_p1 + 75]), fontsize=8.2, family="monospace", color="#1F2937", va="top")
-                pdf.savefig(fig2)
-                plt.close(fig2)
-                pdf_buf.seek(0)
-                return pdf_buf.read()
-
         pdf.savefig(fig)
         plt.close(fig)
+
+        if len(lineas_res) > max_lineas_p1:
+            lineas_por_pagina = 75
+            restantes = lineas_res[max_lineas_p1:]
+            for idx_pag in range(0, len(restantes), lineas_por_pagina):
+                bloque = restantes[idx_pag:idx_pag + lineas_por_pagina]
+                fig_extra = plt.figure(figsize=(8.27, 11.69), dpi=120)
+                fig_extra.text(
+                    0.06,
+                    0.96,
+                    f"{titulo} (Continuacion)",
+                    fontsize=11.5,
+                    fontweight="bold",
+                    color="#1E2226"
+                )
+                fig_extra.text(
+                    0.06,
+                    0.92,
+                    "\n".join(bloque),
+                    fontsize=8.2,
+                    family="monospace",
+                    color="#1F2937",
+                    va="top"
+                )
+                pdf.savefig(fig_extra)
+                plt.close(fig_extra)
+
     pdf_buf.seek(0)
     return pdf_buf.read()
 
@@ -776,22 +800,22 @@ def botones_descarga_seccion(
     etiqueta_pdf = "📕 Descargar Informe PDF (.pdf) con Grafica" if incluir_grafica else "📕 Descargar Informe PDF (.pdf)"
     c_d1, c_d2 = st.columns(2)
     with c_d1:
-        _ui_stretch(
-            st.download_button,
+        st.download_button(
             etiqueta_docx,
             data=generar_docx_con_grafica(titulo, resumen, t_tup, png_b),
             file_name=f"{clave_sec}.docx",
             mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            key=f"dl_docx_{clave_sec}"
+            key=f"dl_docx_{clave_sec}",
+            use_container_width=True
         )
     with c_d2:
-        _ui_stretch(
-            st.download_button,
+        st.download_button(
             etiqueta_pdf,
             data=generar_pdf_con_grafica(titulo, resumen, t_tup, png_b),
             file_name=f"{clave_sec}.pdf",
             mime="application/pdf",
-            key=f"dl_pdf_{clave_sec}"
+            key=f"dl_pdf_{clave_sec}",
+            use_container_width=True
         )
 
 # ---------------------------------------------------------
@@ -925,7 +949,7 @@ logo_path = "stc logo.jpg"
 
 with col_img:
     if os.path.exists(logo_path):
-        _ui_stretch(st.image, logo_path)
+        st.image(logo_path, width="stretch")
     else:
         st.markdown(
             '<div style="background-color:#EE7C11;color:white;padding:26px;border-radius:6px;text-align:center;">'
@@ -1007,7 +1031,7 @@ def preparar(ruta):
 
 
 def aplicar_pico_extra(df_pron: pd.DataFrame, pct: int, est_objetivo: str | None = None) -> pd.DataFrame:
-    if pct <= 0 or df_pron is None or df_pron.empty:
+    if pct <= 0:
         return df_pron
     factor = 1.0 + (pct / 100.0)
     out = df_pron.copy()
@@ -1070,9 +1094,9 @@ def grafica_con_banda(h, df_pron):
             ]
         )
         guia = alt.Chart(d).mark_rule(color="gray", opacity=0.45).encode(x="fecha:T").transform_filter(cerca)
-        _ui_stretch(st.altair_chart, alt.layer(banda, linea, zona, guia, puntos, data=d).interactive(bind_y=False))
+        st.altair_chart(alt.layer(banda, linea, zona, guia, puntos, data=d).interactive(bind_y=False), width="stretch")
     except Exception:
-        _ui_stretch(st.line_chart, pd.concat([h.rename("historico"), df_pron["pronostico"].rename("pronostico")], axis=1))
+        st.line_chart(pd.concat([h.rename("historico"), df_pron["pronostico"].rename("pronostico")], axis=1), width="stretch")
 
 
 def grafica_comparativa(df_comp):
@@ -1096,9 +1120,9 @@ def grafica_comparativa(df_comp):
             )
             .interactive(bind_y=False)
         )
-        _ui_stretch(st.altair_chart, chart)
+        st.altair_chart(chart, width="stretch")
     except Exception:
-        _ui_stretch(st.line_chart, df_comp)
+        st.line_chart(df_comp, width="stretch")
 
 
 def grafica_pastel_participacion(df_pron: pd.DataFrame, modo: str = "estaciones", linea_ref: str = "Linea B"):
@@ -1133,7 +1157,7 @@ def grafica_pastel_participacion(df_pron: pd.DataFrame, modo: str = "estaciones"
         etiquetas = base.mark_text(radius=135, size=11, fontWeight="bold", color="#1F2937").encode(
             text=alt.condition(alt.datum.pct >= 5, "pct_txt:N", alt.value(""))
         )
-        _ui_stretch(st.altair_chart, pastel + etiquetas)
+        st.altair_chart(pastel + etiquetas, width="stretch")
     except Exception:
         pass
 
@@ -1158,7 +1182,7 @@ def construir_df_simulacion_cierre(
     f_cer = float(cal_cfg.get("factor_cercano", 1.08))
     h_eff = hora_ref or dt.datetime.now().time().replace(second=0, microsecond=0)
 
-    i_min, i_max = _rango_indices_tramo(orden_est, est_a, est_b)
+    i_min, i_max = sorted([orden_est.index(est_a), orden_est.index(est_b)])
     idx_ini = max(0, i_min - 2)
     idx_fin = min(len(orden_est) - 1, i_max + 2)
     ventana_est = orden_est[idx_ini:idx_fin + 1]
@@ -1205,9 +1229,9 @@ def grafica_simulador_cierre(df_sim: pd.DataFrame, orden_est: list[str]):
             )
             .properties(height=360)
         )
-        _ui_stretch(st.altair_chart, chart)
+        st.altair_chart(chart, width="stretch")
     except Exception:
-        _ui_stretch(st.bar_chart, df_sim.set_index("Estacion")[["Base", "Simulado"]])
+        st.bar_chart(df_sim.set_index("Estacion")[["Base", "Simulado"]], width="stretch")
 
 
 p_base, pr_base_raw, met, sint, ev, cal_base, t_prep = preparar(ruta_efectiva)
@@ -1250,7 +1274,7 @@ if not modo_presentacion:
     st.sidebar.caption(f"**Origen de series:** {'BASE DE DATOS METRO.csv' if not sint else 'Serie calibrada de respaldo'}")
     st.sidebar.caption(f"**Tiempo de compilacion:** {t_prep} s")
 
-if _ui_stretch(st.sidebar.button, "Cerrar sesión"):
+if st.sidebar.button("Cerrar sesión", use_container_width=True):
     st.session_state["autenticado"] = False
     st.rerun()
 
@@ -1317,7 +1341,7 @@ st.markdown(
 
 def rango_fechas(valor):
     v = list(valor) if isinstance(valor, (tuple, list)) else [valor]
-    return pd.Timestamp(v[0]).normalize(), pd.Timestamp(v[-1]).normalize()
+    return pd.Timestamp(v[0]), pd.Timestamp(v[-1])
 
 
 # ---------------------------------------------------------
@@ -1419,7 +1443,7 @@ with t1:
     tabla_exp = tabla_exp.reset_index().rename(columns={"index": "Fecha", "pronostico": "Pronostico", "bajo": "Limite Inferior", "alto": "Limite Superior"})
 
     with st.expander("Ver y exportar tabla detallada de pronostico numerico", expanded=False):
-        _ui_stretch(st.dataframe, tabla_exp, hide_index=True)
+        st.dataframe(tabla_exp, width="stretch", hide_index=True)
 
     resumen_t1 = (
         f"Seccion: Pronostico y Comparativa | Linea: {linea_t1} | Estacion: {est}\n"
@@ -1467,12 +1491,8 @@ with t2:
     pr_t2 = aplicar_pico_extra(pr_t2, pico_extra_pct, estacion_pico)
     sem_t2 = extras.semaforo(p_t2, pr_t2, pd_ / 100, pm_ / 100)
 
-    sem_t2_fechas = pd.to_datetime(sem_t2["fecha"], errors="coerce").dt.normalize()
-    pr_t2_fechas = pd.to_datetime(pr_t2["fecha"], errors="coerce").dt.normalize()
-    dia_topo_ts = pd.Timestamp(dia_topo).normalize()
-
-    sem_dia = sem_t2[sem_t2_fechas == dia_topo_ts].set_index("estacion")
-    pr_dia = pr_t2[pr_t2_fechas == dia_topo_ts].set_index("estacion")
+    sem_dia = sem_t2[sem_t2.fecha == pd.Timestamp(dia_topo)].set_index("estacion")
+    pr_dia = pr_t2[pr_t2.fecha == pd.Timestamp(dia_topo)].set_index("estacion")
 
     def _fmt_fecha_corta(ts_val) -> str:
         t = pd.Timestamp(ts_val)
@@ -1610,7 +1630,7 @@ with t3:
         st.info("No se registraron eventos o fechas festivas con los filtros seleccionados.")
         botones_descarga_seccion("bitacora_eventos", f"Bitacora de Eventos - {linea_t3}", "Sin eventos registrados para el filtro seleccionado.", pd.Series(dtype=float), None, incluir_grafica=True)
     else:
-        _ui_stretch(st.dataframe, df_ev_most, hide_index=True)
+        st.dataframe(df_ev_most, width="stretch", hide_index=True)
         serie_ev = df_ev_most.set_index("fecha")["impacto_pct"] if "impacto_pct" in df_ev_most.columns else pd.Series(dtype=float)
         etiqueta_t3 = f"{linea_t3} - {est_t3}" if est_t3 != "Todas las Estaciones" else linea_t3
         resumen_t3 = (
@@ -1693,7 +1713,7 @@ with t5:
 
     bc = st.columns(3)
     for i, ej in enumerate(ejemplos):
-        if _ui_stretch(bc[i % 3].button, ej, key=f"ej{i}"):
+        if bc[i % 3].button(ej, key=f"ej{i}", use_container_width=True):
             st.session_state["pend"] = ej
 
     q = st.chat_input("Formule una consulta sobre protocolos STC o indicadores de estaciones...", key="chat_q") or st.session_state.pop("pend", None)
@@ -1763,10 +1783,7 @@ with t6:
         pr_rep = pr_t6.copy()
         sem_rep = sem_t6.copy()
 
-    pr_rep_fechas = pd.to_datetime(pr_rep["fecha"], errors="coerce").dt.normalize()
-    sem_rep_fechas = pd.to_datetime(sem_rep["fecha"], errors="coerce").dt.normalize()
-
-    f0_i, f1_i = pr_rep_fechas.min().date(), pr_rep_fechas.max().date()
+    f0_i, f1_i = pr_rep.fecha.min().date(), pr_rep.fecha.max().date()
     rgi = c6_f.date_input(
         "Periodo del dictamen ejecutivo",
         (f0_i, min(f1_i, f0_i + dt.timedelta(days=13))),
@@ -1783,11 +1800,11 @@ with t6:
     )
     i0, i1 = rango_fechas(rgi)
 
-    pr_periodo = pr_rep[(pr_rep_fechas >= i0) & (pr_rep_fechas <= i1)].copy()
+    pr_periodo = pr_rep[(pr_rep["fecha"] >= i0) & (pr_rep["fecha"] <= i1)].copy()
     if pr_periodo.empty:
         pr_periodo = pr_rep.copy()
 
-    sem_periodo = sem_rep[(sem_rep_fechas >= i0) & (sem_rep_fechas <= i1)].copy()
+    sem_periodo = sem_rep[(sem_rep["fecha"] >= i0) & (sem_rep["fecha"] <= i1)].copy()
     if sem_periodo.empty:
         sem_periodo = sem_rep.copy()
 
@@ -1945,7 +1962,7 @@ with t7:
         .format({"Peso Operativo": "{:.2f}"})
     )
 
-    _ui_stretch(st.dataframe, estilo_resumen_12, hide_index=True)
+    st.dataframe(estilo_resumen_12, width="stretch", hide_index=True)
     st.caption(
         "Semáforo de Peso Operativo (multiplicador de escala por línea): "
         "🔴 **Rojo (≥ 1.10):** Mayor peso / alta demanda (Líneas 1, 2, 3 y 12) • "

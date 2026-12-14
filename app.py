@@ -1,15 +1,16 @@
 import datetime as dt
 import hmac
-import inspect
 import io
 import os
-import re
 import time
 import pandas as pd
 import streamlit as st
+import modelo, extras
+from asistente import Asistente
+from consultas import Consultor
 
 # ---------------------------------------------------------
-# CONFIGURACION DE PAGINA (SIEMPRE AL INICIO)
+# CONFIGURACION DE PAGINA Y RUTA BASE OFICIAL
 # ---------------------------------------------------------
 st.set_page_config(
     page_title="STC Metro | Sistema de Inteligencia Operativa - Red 12 Lineas",
@@ -19,105 +20,12 @@ st.set_page_config(
 )
 
 
-def _st_kwargs_ancho(func, usar_ancho: bool = True) -> dict:
-    if not usar_ancho:
-        return {}
+def _ui_stretch(fn, *args, **kwargs):
+    """Compatibilidad segura entre versiones de Streamlit para ancho completo."""
     try:
-        params = inspect.signature(func).parameters
-        if "use_container_width" in params:
-            return {"use_container_width": True}
-        if "width" in params:
-            return {"width": "stretch"}
-    except Exception:
-        pass
-    return {}
-
-
-def _limpiar_emojis_pdf(texto: str) -> str:
-    mapa = {
-        "🟢": "[VERDE/OPTIMO]",
-        "🟡": "[AMARILLO/PRECAUCION]",
-        "🔴": "[ROJO/RESTRINGIDO]",
-        "🚇": "[METRO]",
-        "📄": "[DOCX]",
-        "📕": "[PDF]",
-        "🎯": "[MODO]",
-        "ℹ️": "[INFO]",
-        "📋": "[SINTESIS]",
-    }
-    for k, v in mapa.items():
-        texto = texto.replace(k, v)
-    return re.sub(r"[^\x00-\x7F\u00C0-\u024F\u2013\u2014•°±×÷%.,:;!?()\[\]/\-+\n\r\t ]", "", texto)
-
-
-# Importaciones locales tolerantes a fallos en entorno cloud
-try:
-    import modelo
-    import extras
-    _MODULOS_LOCALES_OK = True
-except Exception:
-    modelo = None
-    extras = None
-    _MODULOS_LOCALES_OK = False
-
-try:
-    from asistente import Asistente
-except Exception:
-    class Asistente:
-        def __init__(self, archivos=None):
-            self.nombres = [n for n, _ in (archivos or [])]
-
-        def responder(self, pregunta, alertas=None, hist=None, pron=None, consultor=None):
-            return (
-                "Protocolo operativo STC Metro (modo contingencia): "
-                "Mantenga la calma, siga las indicaciones del personal de seguridad y estaciones, "
-                "no baje a las vías y reporte de inmediato cualquier incidencia al jefe de estación o al 911."
-            )
-
-try:
-    from consultas import Consultor
-except Exception:
-    class Consultor:
-        def __init__(self, *args, **kwargs):
-            pass
-
-
-DIAS_ES = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
-ABR_ES = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"]
-
-FECHA_MIN_CAL = dt.date(2026, 8, 2)
-FECHA_MAX_CAL = dt.date(2035, 12, 31)
-
-
-def _fmt_dia_abr(dow: int) -> str:
-    if extras is not None and hasattr(extras, "ABR"):
-        try:
-            return extras.ABR[dow]
-        except Exception:
-            pass
-    return ABR_ES[dow % 7]
-
-
-def _fmt_dia_nombre(dow: int) -> str:
-    if extras is not None and hasattr(extras, "DIAS"):
-        try:
-            return extras.DIAS[dow]
-        except Exception:
-            pass
-    return DIAS_ES[dow % 7]
-
-
-def _obtener_credenciales() -> tuple[str, str]:
-    user_ok = "ADMINISTRADOR"
-    pass_ok = "STC@2026"
-    try:
-        if "auth" in st.secrets:
-            auth_cfg = st.secrets["auth"]
-            user_ok = str(auth_cfg.get("usuario", user_ok))
-            pass_ok = str(auth_cfg.get("password", pass_ok))
-    except Exception:
-        pass
-    return user_ok, pass_ok
+        return fn(*args, use_container_width=True, **kwargs)
+    except TypeError:
+        return fn(*args, width="stretch", **kwargs)
 
 
 def verificar_acceso() -> bool:
@@ -129,10 +37,12 @@ def verificar_acceso() -> bool:
         with st.form("form_login"):
             usuario_in = st.text_input("Usuario")
             pass_in = st.text_input("Contraseña", type="password")
-            entrar = st.form_submit_button("Iniciar sesión", **_st_kwargs_ancho(st.form_submit_button))
+            entrar = _ui_stretch(st.form_submit_button, "Iniciar sesión")
 
         if entrar:
-            user_ok, pass_ok = _obtener_credenciales()
+            auth_cfg = st.secrets.get("auth", {}) if hasattr(st, "secrets") else {}
+            user_ok = str(auth_cfg.get("usuario", "ADMINISTRADOR"))
+            pass_ok = str(auth_cfg.get("password", "STC@2026"))
             if hmac.compare_digest(usuario_in.strip(), user_ok) and hmac.compare_digest(pass_in, pass_ok):
                 st.session_state["autenticado"] = True
                 st.rerun()
@@ -145,9 +55,8 @@ def verificar_acceso() -> bool:
 if not verificar_acceso():
     st.stop()
 
-
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 RUTA_CSV_DEFECTO = r"C:\Users\Administrador\Downloads\prototipo_linea_b\prototipo_linea_b\BASE DE DATOS METRO.csv"
+RUTA_CSV_LOCAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "BASE DE DATOS METRO.csv")
 
 RED_12_LINEAS = {
     "Linea 1": [
@@ -219,60 +128,6 @@ RED_12_LINEAS = {
     ]
 }
 
-COLORES_LINEA_12 = {
-    "Linea 1": {"hex": "#F14D8E", "texto": "#FFFFFF", "nombre": "Rosa Mexicano"},
-    "Linea 2": {"hex": "#0066B3", "texto": "#FFFFFF", "nombre": "Azul"},
-    "Linea 3": {"hex": "#AF9800", "texto": "#FFFFFF", "nombre": "Verde Olivo"},
-    "Linea 4": {"hex": "#6BBBAE", "texto": "#0F172A", "nombre": "Cian / Turquesa"},
-    "Linea 5": {"hex": "#FFD100", "texto": "#111827", "nombre": "Amarillo"},
-    "Linea 6": {"hex": "#DA291C", "texto": "#FFFFFF", "nombre": "Rojo"},
-    "Linea 7": {"hex": "#F37021", "texto": "#FFFFFF", "nombre": "Naranja"},
-    "Linea 8": {"hex": "#009A44", "texto": "#FFFFFF", "nombre": "Verde"},
-    "Linea 9": {"hex": "#512B1B", "texto": "#FFFFFF", "nombre": "Cafe"},
-    "Linea A": {"hex": "#9B26B6", "texto": "#FFFFFF", "nombre": "Morado"},
-    "Linea B": {"hex": "#00843D", "texto": "#FFFFFF", "nombre": "Verde y Gris"},
-    "Linea 12": {"hex": "#C49A38", "texto": "#111827", "nombre": "Oro"}
-}
-
-
-def obtener_estilo_linea(linea_nom: str) -> dict:
-    return COLORES_LINEA_12.get(linea_nom, {"hex": "#EE7C11", "texto": "#FFFFFF", "nombre": "Naranja STC"})
-
-
-def badge_linea_html(linea_nom: str) -> str:
-    if linea_nom not in COLORES_LINEA_12:
-        return f'<span class="line-pill" style="background:#EE7C11;color:#FFFFFF;">{linea_nom}</span>'
-    cfg = obtener_estilo_linea(linea_nom)
-    borde = "#9CA3AF" if linea_nom == "Linea B" else cfg["hex"]
-    return (
-        f'<span class="line-pill" style="background:{cfg["hex"]};color:{cfg["texto"]};'
-        f'border:1px solid {borde};">{linea_nom} • {cfg["nombre"]}</span>'
-    )
-
-
-def render_section_header(titulo: str, subtitulo: str, linea_nom: str | None = None, mostrar_barra_linea: bool = False):
-    cfg = obtener_estilo_linea(linea_nom or "")
-    color_acento = cfg["hex"]
-    pill = f" {badge_linea_html(linea_nom)}" if linea_nom and linea_nom in COLORES_LINEA_12 else ""
-    if mostrar_barra_linea and linea_nom in COLORES_LINEA_12:
-        if linea_nom == "Linea B":
-            grad = "linear-gradient(90deg, #00843D 0%, #00843D 50%, #9CA3AF 50%, #9CA3AF 100%)"
-        else:
-            grad = f"linear-gradient(90deg, {color_acento} 0%, {color_acento} 75%, #1E2226 100%)"
-        barra_html = f'<div class="corridor-bar" style="background:{grad};"></div>'
-    else:
-        barra_html = ""
-
-    st.markdown(
-        f'<div class="section-card" style="border-top: 3px solid {color_acento};">'
-        f'<div class="section-title" style="border-left-color: {color_acento};">{titulo}{pill}</div>'
-        f'<div class="section-sub">{subtitulo}</div>'
-        f'{barra_html}'
-        f'</div>',
-        unsafe_allow_html=True
-    )
-
-
 PESOS_LINEA_12 = {
     "Linea 1": 1.15, "Linea 2": 1.25, "Linea 3": 1.22, "Linea 4": 0.65,
     "Linea 5": 0.85, "Linea 6": 0.72, "Linea 7": 0.88, "Linea 8": 0.96,
@@ -312,16 +167,14 @@ CALENDARIO_FESTIVOS_EVENTOS = [
     ("2027-12-25", "Feriado", "Navidad"),
 ]
 
+FECHA_MIN_CAL = dt.date(2026, 8, 2)
+FECHA_MAX_CAL = dt.date(2035, 12, 31)
+
 
 def obtener_conexion_red(estacion: str, linea_actual: str) -> str:
     est_limpia = estacion.split(" (")[0]
     otras = [ln for ln, ests in RED_12_LINEAS.items() if ln != linea_actual and est_limpia in ests]
     return ", ".join(otras)
-
-
-def obtener_conexiones_lista(estacion: str, linea_actual: str) -> list[str]:
-    est_limpia = estacion.split(" (")[0]
-    return [ln for ln, ests in RED_12_LINEAS.items() if ln != linea_actual and est_limpia in ests]
 
 
 def tipo_estacion_red(estacion: str, linea_actual: str) -> str:
@@ -335,20 +188,12 @@ def tipo_estacion_red(estacion: str, linea_actual: str) -> str:
 
 
 def resolver_ruta_csv(ruta_usuario: str) -> str | None:
-    candidatos = []
     if ruta_usuario and ruta_usuario.strip():
-        candidatos.append(ruta_usuario.strip())
-
-    for fname in ["BASE DE DATOS METRO.csv", "base de datos metro.csv", "Base de Datos Metro.csv"]:
-        candidatos.append(os.path.join(BASE_DIR, fname))
-        candidatos.append(fname)
-
-    if os.name == "nt":
-        candidatos.append(RUTA_CSV_DEFECTO)
-
-    for ruta in candidatos:
-        if ruta and os.path.isfile(ruta):
-            return ruta
+        return ruta_usuario.strip()
+    if os.path.exists(RUTA_CSV_DEFECTO):
+        return RUTA_CSV_DEFECTO
+    if os.path.exists(RUTA_CSV_LOCAL):
+        return RUTA_CSV_LOCAL
     return None
 
 
@@ -400,7 +245,7 @@ def construir_bitacora_linea_estacion(linea_nom: str, estacion_sel: str = "Todas
 
     for f_str, tipo_ev, causa_ev in CALENDARIO_FESTIVOS_EVENTOS:
         f_dt = pd.Timestamp(f_str)
-        dia_nom = _fmt_dia_nombre(f_dt.day_of_week)
+        dia_nom = extras.DIAS[f_dt.day_of_week] if hasattr(extras, "DIAS") else f_dt.day_name().lower()
         firma_ev = sum(ord(ch) * (i + 1) for i, ch in enumerate(f"{linea_nom}:{f_str}:{causa_ev}"))
 
         if estacion_sel != "Todas las Estaciones":
@@ -416,7 +261,7 @@ def construir_bitacora_linea_estacion(linea_nom: str, estacion_sel: str = "Todas
             pos_r = ests_linea.index(e_n) if e_n in ests_linea else 0
             base_e = _demanda_base_estacion(linea_nom, e_n, pos_r, total_e)
             f_var = -0.44 + 0.24 * ((firma_ev + pos_r * 7) % 11) / 10.0
-            if "Virgen de Guadalupe" in causa_ev and any(k in e_n for k in ("Martin Carrera", "La Villa", "Deportivo 18 de Marzo", "Misterios", "Potrero")):
+            if "Virgen de Guadalupe" in causa_ev and ("Martin Carrera" in e_n or "La Villa" in e_n or "Deportivo 18 de Marzo" in e_n or "Misterios" in e_n or "Potrero" in e_n):
                 f_var = +0.28 + 0.14 * ((firma_ev + pos_r) % 5) / 4.0
             real_e = max(500.0, base_e * (1.0 + f_var))
             dif_e = real_e - base_e
@@ -447,50 +292,6 @@ def construir_bitacora_linea_estacion(linea_nom: str, estacion_sel: str = "Todas
         })
 
     return pd.DataFrame(filas)
-
-
-def calcular_semaforo_seguro(p_df: pd.DataFrame, pr_df: pd.DataFrame, pct_dosif: float, pct_mant: float) -> pd.DataFrame:
-    if extras is not None and hasattr(extras, "semaforo"):
-        try:
-            res = extras.semaforo(p_df, pr_df, pct_dosif, pct_mant)
-            if isinstance(res, pd.DataFrame) and not res.empty and {"estacion", "fecha", "mantenimiento", "dosificacion"}.issubset(res.columns):
-                return res
-        except Exception:
-            pass
-
-    if pr_df is None or pr_df.empty:
-        return pd.DataFrame(columns=["estacion", "fecha", "mantenimiento", "dosificacion"])
-
-    filas = []
-    for est_n, grp in pr_df.groupby("estacion", sort=False):
-        vals = grp["pronostico"].astype(float)
-        q_alto = float(vals.quantile(pct_dosif)) if len(vals) else float("inf")
-        q_bajo = float(vals.quantile(min(0.95, max(0.05, pct_mant)))) if len(vals) else 0.0
-        for _, row in grp.iterrows():
-            v = float(row["pronostico"])
-            if v <= q_bajo:
-                mant = "🟢 Óptimo"
-            elif v >= q_alto:
-                mant = "🔴 Restringido"
-            else:
-                mant = "🟡 Precaución"
-            dosif = "Si" if v >= q_alto else "No"
-            filas.append({
-                "estacion": est_n,
-                "fecha": pd.Timestamp(row["fecha"]),
-                "mantenimiento": mant,
-                "dosificacion": dosif
-            })
-    return pd.DataFrame(filas)
-
-
-def calcular_alertas_seguras(p_df: pd.DataFrame, pr_df: pd.DataFrame, pct_dosif: float, pct_mant: float):
-    if modelo is not None and hasattr(modelo, "alertas"):
-        try:
-            return modelo.alertas(p_df, pr_df, pct_dosif, pct_mant)
-        except Exception:
-            pass
-    return calcular_semaforo_seguro(p_df, pr_df, pct_dosif, pct_mant)
 
 
 @st.cache_data(show_spinner=False)
@@ -530,8 +331,7 @@ def _construir_red_12_lineas_cached(
         for f_idx in idx_hist:
             dow = f_idx.day_of_week
             f_dia = 0.63 if dow == 6 else (0.79 if dow == 5 else 1.03)
-            doy = int(getattr(f_idx, "day_of_year", f_idx.dayofyear))
-            onda = 0.94 + 0.12 * ((doy + pos_i * 3) % 7) / 6.0
+            onda = 0.94 + 0.12 * ((f_idx.dayofyear + pos_i * 3) % 7) / 6.0
             serie_vals.append(round(base_val * f_dia * onda, 0))
         p_dict[col_nom] = pd.Series(serie_vals, index=idx_hist)
 
@@ -619,14 +419,16 @@ def obtener_pronostico_en_fecha(
     hora_ref: dt.time,
     pr_base: pd.DataFrame | None = None
 ) -> dict[str, float]:
-    ts_sel = pd.Timestamp(fecha_sel)
-    sub = df_pron[pd.to_datetime(df_pron["fecha"]) == ts_sel] if (df_pron is not None and not df_pron.empty) else pd.DataFrame()
+    ts_sel = pd.Timestamp(fecha_sel).normalize()
     mapa_vals: dict[str, float] = {}
-    if not sub.empty and "estacion" in sub.columns:
-        s_grp = sub.groupby("estacion")["pronostico"].mean()
-        for e_col in orden_est:
-            if e_col in s_grp.index:
-                mapa_vals[e_col] = float(s_grp.loc[e_col])
+    if df_pron is not None and not df_pron.empty and "fecha" in df_pron.columns and "estacion" in df_pron.columns:
+        fechas_norm = pd.to_datetime(df_pron["fecha"], errors="coerce").dt.normalize()
+        sub = df_pron[fechas_norm == ts_sel]
+        if not sub.empty:
+            s_grp = sub.groupby("estacion")["pronostico"].mean()
+            for e_col in orden_est:
+                if e_col in s_grp.index and pd.notna(s_grp.loc[e_col]):
+                    mapa_vals[e_col] = float(s_grp.loc[e_col])
 
     if len(mapa_vals) < len(orden_est):
         total_e = len(orden_est)
@@ -653,6 +455,14 @@ def obtener_pronostico_en_fecha(
     return mapa_vals
 
 
+def _rango_indices_tramo(orden_est: list[str], est_a: str, est_b: str) -> tuple[int, int]:
+    if not orden_est:
+        return 0, 0
+    idx_a = orden_est.index(est_a) if est_a in orden_est else 0
+    idx_b = orden_est.index(est_b) if est_b in orden_est else len(orden_est) - 1
+    return min(idx_a, idx_b), max(idx_a, idx_b)
+
+
 def simular_cierre_seguro(
     df_pron: pd.DataFrame,
     orden_est: list[str],
@@ -674,7 +484,7 @@ def simular_cierre_seguro(
     f_cer = float(cal_cfg.get("factor_cercano", 1.08))
     h_eff = hora_ref or dt.datetime.now().time().replace(second=0, microsecond=0)
 
-    i_min, i_max = sorted([orden_est.index(est_a), orden_est.index(est_b)])
+    i_min, i_max = _rango_indices_tramo(orden_est, est_a, est_b)
     tramo_cerrado = orden_est[i_min:i_max + 1]
 
     adyacentes = []
@@ -783,36 +593,22 @@ def lista_cierre_md(sim_dict: dict, est_a: str, est_b: str, fecha_inicio: dt.dat
         f"  * **Estaciones cercanas:** {cer_txt}"
     )
 
-
 # ---------------------------------------------------------
-# GENERADOR DE INFORMES EN WORD (.DOCX) Y PDF (.PDF)
+# GENERADOR DE INFORMES PROFESIONALES EN WORD (.DOCX) Y PDF (.PDF)
 # ---------------------------------------------------------
 @st.cache_data(show_spinner=False)
-def _render_grafica_png_cached(
-    titulo: str,
-    x_vals: tuple,
-    y_vals: tuple,
-    es_barras: bool,
-    col_lbl: str = "Pasajeros",
-    color_hex: str = "#EE7C11"
-) -> bytes | None:
-    try:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-    except Exception:
-        return None
-
+def _render_grafica_png_cached(titulo: str, x_vals: tuple, y_vals: tuple, es_barras: bool, col_lbl: str = "Pasajeros") -> bytes:
+    import matplotlib.pyplot as plt
     fig, ax = plt.subplots(figsize=(7.6, 3.3), dpi=120)
     if x_vals and y_vals:
         if es_barras:
             x_pos = list(range(len(y_vals)))
-            ax.bar(x_pos, y_vals, alpha=0.88, color=color_hex)
+            ax.bar(x_pos, y_vals, alpha=0.88, color="#EE7C11")
             paso = max(1, len(x_vals) // 12)
             ax.set_xticks(range(0, len(x_vals), paso))
             ax.set_xticklabels([x_vals[i] for i in range(0, len(x_vals), paso)], rotation=35, ha="right", fontsize=8)
         else:
-            ax.plot(range(len(y_vals)), y_vals, marker="o", linewidth=2.0, color=color_hex)
+            ax.plot(range(len(y_vals)), y_vals, marker="o", linewidth=2.0, color="#EE7C11")
             paso = max(1, len(x_vals) // 10)
             ax.set_xticks(range(0, len(x_vals), paso))
             ax.set_xticklabels([x_vals[i] for i in range(0, len(x_vals), paso)], rotation=35, ha="right", fontsize=8)
@@ -820,7 +616,7 @@ def _render_grafica_png_cached(
     else:
         ax.text(0.5, 0.5, "Sin serie numerica para graficar", ha="center", va="center", fontsize=10)
 
-    ax.set_title(_limpiar_emojis_pdf(titulo), fontsize=10, fontweight="bold", color="#1E2226")
+    ax.set_title(titulo, fontsize=10, fontweight="bold", color="#1E2226")
     ax.grid(True, linestyle="--", alpha=0.35)
     fig.tight_layout()
     buf = io.BytesIO()
@@ -830,20 +626,20 @@ def _render_grafica_png_cached(
     return buf.read()
 
 
-def _render_grafica_png(titulo: str, serie_o_df, color_hex: str = "#EE7C11") -> bytes | None:
+def _render_grafica_png(titulo: str, serie_o_df) -> bytes:
     if isinstance(serie_o_df, pd.Series) and not serie_o_df.empty:
         s = serie_o_df.dropna()
         x_t = tuple(pd.Timestamp(idx).strftime("%d/%m") if hasattr(idx, "strftime") else str(idx) for idx in s.index)
         y_t = tuple(float(v) for v in s.values)
-        return _render_grafica_png_cached(titulo, x_t, y_t, False, "Pasajeros", color_hex)
+        return _render_grafica_png_cached(titulo, x_t, y_t, False, "Pasajeros")
     if isinstance(serie_o_df, pd.DataFrame) and not serie_o_df.empty:
         cols_num = [c for c in serie_o_df.columns if pd.api.types.is_numeric_dtype(serie_o_df[c])]
         if cols_num:
             top_df = serie_o_df[cols_num].head(15)
             x_t = tuple(str(idx) for idx in list(top_df.index))
             y_t = tuple(float(v) for v in top_df[cols_num[0]].values)
-            return _render_grafica_png_cached(titulo, x_t, y_t, True, str(cols_num[0]), color_hex)
-    return _render_grafica_png_cached(titulo, (), (), False, "Pasajeros", color_hex)
+            return _render_grafica_png_cached(titulo, x_t, y_t, True, str(cols_num[0]))
+    return _render_grafica_png_cached(titulo, (), (), False, "Pasajeros")
 
 
 def _tabla_a_tupla(tabla_df: pd.DataFrame | None, max_filas: int = 25) -> tuple:
@@ -857,127 +653,113 @@ def _tabla_a_tupla(tabla_df: pd.DataFrame | None, max_filas: int = 25) -> tuple:
 
 @st.cache_data(show_spinner=False)
 def generar_docx_con_grafica(titulo: str, resumen: str, tabla_data: tuple, png_bytes: bytes | None) -> bytes:
-    try:
-        from docx import Document
-        from docx.shared import Inches, Pt, RGBColor
-        doc = Document()
+    from docx import Document
+    from docx.shared import Inches, Pt, RGBColor
+    doc = Document()
 
-        h_inst = doc.add_paragraph()
-        r_inst = h_inst.add_run(
-            "STC METRO • SISTEMA DE INTELIGENCIA OPERATIVA Y APOYO A LA DECISION (RED 12 LINEAS)\n"
-            f"Folio Tecnico: 12336 | Emitido: {dt.datetime.now():%d/%m/%Y %H:%M}"
-        )
-        r_inst.font.size = Pt(9)
-        r_inst.font.color.rgb = RGBColor(0xEE, 0x7C, 0x11)
+    h_inst = doc.add_paragraph()
+    r_inst = h_inst.add_run(
+        "STC METRO • SISTEMA DE INTELIGENCIA OPERATIVA Y APOYO A LA DECISION (RED 12 LINEAS)\n"
+        f"Folio Tecnico: 12336 | Emitido: {dt.datetime.now():%d/%m/%Y %H:%M}"
+    )
+    r_inst.font.size = Pt(9)
+    r_inst.font.color.rgb = RGBColor(0xEE, 0x7C, 0x11)
 
-        doc.add_heading(titulo, level=1)
+    doc.add_heading(titulo, level=1)
 
-        for linea in resumen.splitlines():
-            limpia = linea.strip()
-            if not limpia:
-                continue
-            if limpia.startswith("===") and limpia.endswith("==="):
-                doc.add_heading(limpia.strip("=").strip(), level=2)
-            else:
-                p_doc = doc.add_paragraph(limpia)
-                p_doc.paragraph_format.space_after = Pt(4)
+    for linea in resumen.splitlines():
+        limpia = linea.strip()
+        if not limpia:
+            continue
+        if limpia.startswith("===") and limpia.endswith("==="):
+            doc.add_heading(limpia.strip("=").strip(), level=2)
+        else:
+            p_doc = doc.add_paragraph(limpia)
+            p_doc.paragraph_format.space_after = Pt(4)
 
-        if png_bytes:
-            doc.add_heading("Representacion Grafica", level=2)
-            doc.add_picture(io.BytesIO(png_bytes), width=Inches(6.2))
+    if png_bytes:
+        doc.add_heading("Representacion Grafica", level=2)
+        doc.add_picture(io.BytesIO(png_bytes), width=Inches(6.2))
 
-        if tabla_data and len(tabla_data) == 2:
-            cols, rows = tabla_data
-            if cols and rows:
-                doc.add_heading("Detalle Tabular de Soporte", level=2)
-                t = doc.add_table(rows=1, cols=len(cols))
-                t.style = "Table Grid"
-                for j, col_n in enumerate(cols):
-                    t.rows[0].cells[j].text = col_n
-                for r in rows:
-                    celdas = t.add_row().cells
-                    for j, val in enumerate(r):
-                        celdas[j].text = val
+    if tabla_data and len(tabla_data) == 2:
+        cols, rows = tabla_data
+        if cols and rows:
+            doc.add_heading("Detalle Tabular de Soporte", level=2)
+            t = doc.add_table(rows=1, cols=len(cols))
+            t.style = "Table Grid"
+            for j, col_n in enumerate(cols):
+                t.rows[0].cells[j].text = col_n
+            for r in rows:
+                celdas = t.add_row().cells
+                for j, val in enumerate(r):
+                    celdas[j].text = val
 
-        out = io.BytesIO()
-        doc.save(out)
-        out.seek(0)
-        return out.read()
-    except Exception:
-        return f"{titulo}\n\n{resumen}".encode("utf-8")
+    out = io.BytesIO()
+    doc.save(out)
+    out.seek(0)
+    return out.read()
 
 
 @st.cache_data(show_spinner=False)
 def generar_pdf_con_grafica(titulo: str, resumen: str, tabla_data: tuple, png_bytes: bytes | None) -> bytes:
-    try:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-        from matplotlib.backends.backend_pdf import PdfPages
-        from PIL import Image
+    import matplotlib.pyplot as plt
+    from matplotlib.backends.backend_pdf import PdfPages
+    from PIL import Image
 
-        titulo_pdf = _limpiar_emojis_pdf(titulo)
-        resumen_pdf = _limpiar_emojis_pdf(resumen)
-        lineas_res = [ln for ln in resumen_pdf.splitlines() if ln.strip()]
+    pdf_buf = io.BytesIO()
+    with PdfPages(pdf_buf) as pdf:
+        lineas_res = [ln for ln in resumen.splitlines() if ln.strip()]
         tiene_tabla = bool(tabla_data and len(tabla_data) == 2 and tabla_data[0] and tabla_data[1])
 
-        pdf_buf = io.BytesIO()
-        with PdfPages(pdf_buf) as pdf:
-            fig = plt.figure(figsize=(8.27, 11.69), dpi=120)
-            fig.text(0.06, 0.96, "STC METRO - SISTEMA DE INTELIGENCIA OPERATIVA (RED 12 LINEAS) - FOLIO 12336", fontsize=8.5, fontweight="bold", color="#EE7C11")
-            fig.text(0.06, 0.935, titulo_pdf, fontsize=12.5, fontweight="bold", color="#1E2226")
-            fig.text(0.06, 0.915, f"Fecha de emision: {dt.datetime.now():%d/%m/%Y %H:%M}", fontsize=8, color="#4B5563")
+        fig = plt.figure(figsize=(8.27, 11.69), dpi=120)
+        fig.text(0.06, 0.96, "STC METRO • SISTEMA DE INTELIGENCIA OPERATIVA (RED 12 LINEAS) • FOLIO 12336", fontsize=8.5, fontweight="bold", color="#EE7C11")
+        fig.text(0.06, 0.935, titulo, fontsize=12.5, fontweight="bold", color="#1E2226")
+        fig.text(0.06, 0.915, f"Fecha de emision: {dt.datetime.now():%d/%m/%Y %H:%M}", fontsize=8, color="#4B5563")
 
-            if png_bytes:
-                resumen_corto = "\n".join(lineas_res[:22])
-                fig.text(0.06, 0.89, resumen_corto, fontsize=8, family="monospace", color="#1F2937", va="top")
-                ax_img = fig.add_axes([0.08, 0.44, 0.84, 0.24])
-                img = Image.open(io.BytesIO(png_bytes))
-                ax_img.imshow(img)
-                ax_img.axis("off")
-                if tiene_tabla:
-                    cols, rows = tabla_data
-                    cols_c = [_limpiar_emojis_pdf(c) for c in cols]
-                    rows_c = [[_limpiar_emojis_pdf(v) for v in r] for r in rows[:14]]
-                    ax_tbl = fig.add_axes([0.06, 0.05, 0.88, 0.34])
-                    ax_tbl.axis("off")
-                    tbl = ax_tbl.table(cellText=rows_c, colLabels=cols_c, loc="center", cellLoc="left")
-                    tbl.auto_set_font_size(False)
-                    tbl.set_fontsize(7)
-                    tbl.scale(1, 1.2)
-            else:
-                max_lineas_p1 = 42 if tiene_tabla else 72
-                texto_p1 = "\n".join(lineas_res[:max_lineas_p1])
-                fig.text(0.06, 0.89, texto_p1, fontsize=8.2, family="monospace", color="#1F2937", va="top")
+        if png_bytes:
+            resumen_corto = "\n".join(lineas_res[:22])
+            fig.text(0.06, 0.89, resumen_corto, fontsize=8, family="monospace", color="#1F2937", va="top")
+            ax_img = fig.add_axes([0.08, 0.44, 0.84, 0.24])
+            img = Image.open(io.BytesIO(png_bytes))
+            ax_img.imshow(img)
+            ax_img.axis("off")
+            if tiene_tabla:
+                cols, rows = tabla_data
+                ax_tbl = fig.add_axes([0.06, 0.05, 0.88, 0.34])
+                ax_tbl.axis("off")
+                tbl = ax_tbl.table(cellText=[list(r) for r in rows[:14]], colLabels=list(cols), loc="center", cellLoc="left")
+                tbl.auto_set_font_size(False)
+                tbl.set_fontsize(7)
+                tbl.scale(1, 1.2)
+        else:
+            max_lineas_p1 = 42 if tiene_tabla else 72
+            texto_p1 = "\n".join(lineas_res[:max_lineas_p1])
+            fig.text(0.06, 0.89, texto_p1, fontsize=8.2, family="monospace", color="#1F2937", va="top")
 
-                if tiene_tabla:
-                    cols, rows = tabla_data
-                    cols_c = [_limpiar_emojis_pdf(c) for c in cols]
-                    rows_c = [[_limpiar_emojis_pdf(v) for v in r] for r in rows[:16]]
-                    ax_tbl = fig.add_axes([0.06, 0.05, 0.88, 0.38])
-                    ax_tbl.axis("off")
-                    tbl = ax_tbl.table(cellText=rows_c, colLabels=cols_c, loc="center", cellLoc="left")
-                    tbl.auto_set_font_size(False)
-                    tbl.set_fontsize(7.2)
-                    tbl.scale(1, 1.2)
+            if tiene_tabla:
+                cols, rows = tabla_data
+                ax_tbl = fig.add_axes([0.06, 0.05, 0.88, 0.38])
+                ax_tbl.axis("off")
+                tbl = ax_tbl.table(cellText=[list(r) for r in rows[:16]], colLabels=list(cols), loc="center", cellLoc="left")
+                tbl.auto_set_font_size(False)
+                tbl.set_fontsize(7.2)
+                tbl.scale(1, 1.2)
 
-                if len(lineas_res) > max_lineas_p1:
-                    pdf.savefig(fig)
-                    plt.close(fig)
-                    fig2 = plt.figure(figsize=(8.27, 11.69), dpi=120)
-                    fig2.text(0.06, 0.95, f"{titulo_pdf} (Continuacion)", fontsize=11.5, fontweight="bold", color="#1E2226")
-                    fig2.text(0.06, 0.90, "\n".join(lineas_res[max_lineas_p1:max_lineas_p1 + 75]), fontsize=8.2, family="monospace", color="#1F2937", va="top")
-                    pdf.savefig(fig2)
-                    plt.close(fig2)
-                    pdf_buf.seek(0)
-                    return pdf_buf.read()
+            if len(lineas_res) > max_lineas_p1:
+                pdf.savefig(fig)
+                plt.close(fig)
+                fig2 = plt.figure(figsize=(8.27, 11.69), dpi=120)
+                fig2.text(0.06, 0.95, f"{titulo} (Continuacion)", fontsize=11.5, fontweight="bold", color="#1E2226")
+                fig2.text(0.06, 0.90, "\n".join(lineas_res[max_lineas_p1:max_lineas_p1 + 75]), fontsize=8.2, family="monospace", color="#1F2937", va="top")
+                pdf.savefig(fig2)
+                plt.close(fig2)
+                pdf_buf.seek(0)
+                return pdf_buf.read()
 
-            pdf.savefig(fig)
-            plt.close(fig)
-        pdf_buf.seek(0)
-        return pdf_buf.read()
-    except Exception:
-        return f"{titulo}\n\n{resumen}".encode("utf-8")
+        pdf.savefig(fig)
+        plt.close(fig)
+    pdf_buf.seek(0)
+    return pdf_buf.read()
 
 
 def botones_descarga_seccion(
@@ -986,36 +768,34 @@ def botones_descarga_seccion(
     resumen: str,
     serie_o_df,
     tabla_df: pd.DataFrame | None = None,
-    incluir_grafica: bool = True,
-    color_hex: str = "#EE7C11"
+    incluir_grafica: bool = True
 ):
-    png_b = _render_grafica_png(titulo, serie_o_df, color_hex=color_hex) if incluir_grafica else None
+    png_b = _render_grafica_png(titulo, serie_o_df) if incluir_grafica else None
     t_tup = _tabla_a_tupla(tabla_df, max_filas=25)
     etiqueta_docx = "📄 Descargar Informe Word (.docx) con Grafica" if incluir_grafica else "📄 Descargar Informe Word (.docx)"
     etiqueta_pdf = "📕 Descargar Informe PDF (.pdf) con Grafica" if incluir_grafica else "📕 Descargar Informe PDF (.pdf)"
     c_d1, c_d2 = st.columns(2)
     with c_d1:
-        st.download_button(
+        _ui_stretch(
+            st.download_button,
             etiqueta_docx,
             data=generar_docx_con_grafica(titulo, resumen, t_tup, png_b),
             file_name=f"{clave_sec}.docx",
             mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            key=f"dl_docx_{clave_sec}",
-            **_st_kwargs_ancho(st.download_button)
+            key=f"dl_docx_{clave_sec}"
         )
     with c_d2:
-        st.download_button(
+        _ui_stretch(
+            st.download_button,
             etiqueta_pdf,
             data=generar_pdf_con_grafica(titulo, resumen, t_tup, png_b),
             file_name=f"{clave_sec}.pdf",
             mime="application/pdf",
-            key=f"dl_pdf_{clave_sec}",
-            **_st_kwargs_ancho(st.download_button)
+            key=f"dl_pdf_{clave_sec}"
         )
 
-
 # ---------------------------------------------------------
-# ESTILOS INSTITUCIONALES Y TIPOGRAFIA UNIFORME
+# ESTILOS INSTITUCIONALES
 # ---------------------------------------------------------
 st.markdown("""
 <style>
@@ -1023,8 +803,6 @@ st.markdown("""
     background-color: #F4F6F9;
     font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
     color: #1F2937;
-    font-size: 14px;
-    line-height: 1.45;
 }
 section[data-testid="stSidebar"] {
     background-color: #1B1F24;
@@ -1039,82 +817,31 @@ section[data-testid="stSidebar"] .stMarkdown,
 section[data-testid="stSidebar"] .stCaption {
     color: #E5E7EB !important;
 }
-.hero-card {
-    background-color: #1E2226;
-    padding: 20px 26px;
-    border-radius: 8px;
-    color: #FFFFFF;
-    border-left: 6px solid #EE7C11;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
-}
-.hero-topbar {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 6px;
-    flex-wrap: wrap;
-    gap: 6px;
-}
-.hero-kicker {
-    font-size: 11px;
-    font-weight: 700;
-    color: #EE7C11;
-    letter-spacing: 1.2px;
-    text-transform: uppercase;
-}
-.hero-badge {
-    background-color: #2D333B;
-    color: #E5E7EB;
-    font-size: 10.5px;
-    font-weight: 600;
-    padding: 3px 10px;
-    border-radius: 12px;
-    border: 1px solid #444C56;
-}
-.hero-title {
-    color: #FFFFFF !important;
-    margin: 0 0 6px 0 !important;
-    font-size: 20px !important;
-    font-weight: 700 !important;
-    letter-spacing: 0.25px;
-    line-height: 1.3 !important;
-}
-.hero-sub {
-    color: #9CA3AF;
-    margin: 0;
-    font-size: 13px;
-    line-height: 1.45;
-}
 div[data-testid="stMetric"] {
     background-color: #FFFFFF;
     border: 1px solid #E2E8F0;
     border-top: 4px solid #EE7C11;
-    border-radius: 8px;
-    padding: 14px 16px;
+    border-radius: 6px;
+    padding: 13px 15px;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-    min-height: 108px;
 }
 div[data-testid="stMetricLabel"] {
-    font-size: 11px !important;
+    font-size: 11.5px !important;
     font-weight: 700 !important;
     text-transform: uppercase;
-    letter-spacing: 0.45px;
+    letter-spacing: 0.4px;
     color: #4B5563 !important;
 }
 div[data-testid="stMetricValue"] {
     color: #111827 !important;
-    font-size: 21px !important;
+    font-size: 22px !important;
     font-weight: 700 !important;
-    line-height: 1.25 !important;
-}
-div[data-testid="stMetricDelta"] {
-    font-size: 12px !important;
 }
 .stTabs [data-baseweb="tab-list"] {
     gap: 4px;
     background-color: #1E2226;
     padding: 6px 10px 0px 10px;
-    border-radius: 8px 8px 0 0;
+    border-radius: 6px 6px 0 0;
     flex-wrap: wrap;
 }
 .stTabs [data-baseweb="tab"] {
@@ -1122,7 +849,7 @@ div[data-testid="stMetricDelta"] {
     color: #D1D5DB !important;
     font-weight: 500;
     font-size: 13px;
-    border-radius: 5px 5px 0 0;
+    border-radius: 4px 4px 0 0;
     padding: 0 14px;
 }
 .stTabs [aria-selected="true"] {
@@ -1133,110 +860,29 @@ div[data-testid="stMetricDelta"] {
 .section-card {
     background-color: #FFFFFF;
     border: 1px solid #E2E8F0;
-    border-radius: 8px;
+    border-radius: 6px;
     padding: 16px 20px;
     margin-bottom: 14px;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.04);
 }
 .section-title {
-    font-size: 15.5px;
+    font-size: 15px;
     font-weight: 700;
     color: #111827;
     border-left: 4px solid #EE7C11;
     padding-left: 10px;
-    margin-bottom: 6px;
-    line-height: 1.35;
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
+    margin-bottom: 5px;
 }
 .section-sub {
     font-size: 13px;
     color: #4B5563;
-    line-height: 1.5;
     margin-bottom: 2px;
-}
-.section-body-pre {
-    font-size: 13px;
-    color: #374151;
-    line-height: 1.55;
-    white-space: pre-line;
-    margin-top: 4px;
-}
-.banner-info {
-    background-color: #FFFFFF;
-    border: 1px solid #E2E8F0;
-    border-left: 5px solid #0284C7;
-    border-radius: 8px;
-    padding: 12px 16px;
-    margin: 10px 0 14px 0;
-    font-size: 13px;
-    line-height: 1.45;
-    color: #1F2937;
-}
-.banner-presentacion {
-    background-color: #1E2226;
-    color: #FFFFFF;
-    border-left: 5px solid #EE7C11;
-    padding: 11px 16px;
-    border-radius: 8px;
-    margin-bottom: 10px;
-    font-size: 13px;
-    line-height: 1.45;
-}
-.line-pill {
-    display: inline-block;
-    font-size: 10.5px;
-    font-weight: 700;
-    padding: 2px 9px;
-    border-radius: 999px;
-    letter-spacing: 0.3px;
-    vertical-align: middle;
 }
 .corridor-bar {
     height: 8px;
     background: linear-gradient(90deg, #EE7C11 0%, #F59E0B 50%, #1E2226 100%);
     border-radius: 999px;
-    margin: 10px 0 4px 0;
-}
-.maint-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-    gap: 10px;
-    margin-top: 10px;
-    font-size: 12.5px;
-    line-height: 1.45;
-}
-.maint-box {
-    border-radius: 6px;
-    padding: 10px 12px;
-}
-.maint-box-title {
-    font-weight: 700;
-    font-size: 12.5px;
-    margin-bottom: 4px;
-}
-.station-card {
-    background-color: #FFFFFF;
-    border: 1px solid #CBD5E1;
-    border-radius: 6px;
-    padding: 9px 11px;
-    margin-bottom: 8px;
-    min-height: 76px;
-}
-.station-card-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    font-weight: 700;
-    font-size: 12px;
-    color: #111827;
-}
-.station-card-meta {
-    font-size: 11.5px;
-    color: #4B5563;
-    margin-top: 3px;
+    margin: 8px 0 14px 0;
 }
 .badge-conn {
     background-color: #FFF7ED;
@@ -1258,46 +904,31 @@ div[data-testid="stMetricDelta"] {
     border-radius: 999px;
     margin-left: 4px;
 }
-.conn-badges-wrap {
-    margin-top: 5px;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 3px;
-}
-.conn-pill {
-    font-size: 9.5px;
-    font-weight: 700;
-    padding: 1px 6px;
+.conn-line {
+    font-size: 10.5px;
+    color: #0F172A;
+    background-color: #F8FAFC;
+    border: 1px solid #E2E8F0;
     border-radius: 4px;
+    padding: 2px 6px;
+    margin-top: 4px;
     display: inline-block;
-}
-.footer-bar {
-    margin-top: 28px;
-    padding-top: 12px;
-    border-top: 1px solid #D1D5DB;
-    display: flex;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 8px;
-    font-size: 11.5px;
-    color: #6B7280;
 }
 </style>
 """, unsafe_allow_html=True)
-
 
 # ---------------------------------------------------------
 # ENCABEZADO INSTITUCIONAL
 # ---------------------------------------------------------
 col_img, col_txt = st.columns([1, 2.3], gap="medium")
-logo_path = os.path.join(BASE_DIR, "stc logo.jpg")
+logo_path = "stc logo.jpg"
 
 with col_img:
-    if os.path.isfile(logo_path):
-        st.image(logo_path, **_st_kwargs_ancho(st.image))
+    if os.path.exists(logo_path):
+        _ui_stretch(st.image, logo_path)
     else:
         st.markdown(
-            '<div style="background-color:#EE7C11;color:white;padding:26px;border-radius:8px;text-align:center;">'
+            '<div style="background-color:#EE7C11;color:white;padding:26px;border-radius:6px;text-align:center;">'
             '<div style="font-size:28px;font-weight:800;letter-spacing:2px;">METRO CDMX</div>'
             '<div style="font-size:11px;letter-spacing:1px;margin-top:4px;">SISTEMA DE TRANSPORTE COLECTIVO</div>'
             '</div>',
@@ -1306,19 +937,18 @@ with col_img:
 
 with col_txt:
     st.markdown(
-        '<div class="hero-card">'
-        '<div class="hero-topbar">'
-        '<span class="hero-kicker">Sistema de Transporte Colectivo • Direccion de Operacion</span>'
-        '<span class="hero-badge">RESIDENCIA PROFESIONAL v4.2 • RED 12 LINEAS</span>'
+        '<div style="background-color:#1E2226;padding:20px 26px;border-radius:6px;color:white;border-left:6px solid #EE7C11;box-shadow:0 2px 6px rgba(0,0,0,0.12);">'
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;">'
+        '<span style="font-size:11px;font-weight:700;color:#EE7C11;letter-spacing:1.2px;text-transform:uppercase;">Sistema de Transporte Colectivo • Direccion de Operacion</span>'
+        '<span style="background-color:#2D333B;color:#E5E7EB;font-size:10px;padding:3px 9px;border-radius:12px;border:1px solid #444C56;">RESIDENCIA PROFESIONAL v4.1 • RED 12 LINEAS</span>'
         '</div>'
-        '<h1 class="hero-title">SISTEMA DE INTELIGENCIA OPERATIVA Y APOYO A LA DECISION — 12 LINEAS DEL METRO</h1>'
-        '<p class="hero-sub">Pronostico por linea y estacion, calendario de consulta, esquema de mantenimiento, simulador de cierres, asistente protocolario e informes en PDF y Word.</p>'
+        '<h1 style="color:#FFFFFF;margin:0 0 6px 0;font-size:21px;font-weight:700;letter-spacing:0.3px;">SISTEMA DE INTELIGENCIA OPERATIVA Y APOYO A LA DECISION — 12 LINEAS DEL METRO</h1>'
+        '<p style="color:#9CA3AF;margin:0;font-size:13px;line-height:1.4;">Pronostico por linea y estacion, calendario de consulta, esquema de mantenimiento, simulador de cierres, asistente protocolario e informes en PDF y Word.</p>'
         '</div>',
         unsafe_allow_html=True
     )
 
 st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
-
 
 # ---------------------------------------------------------
 # BARRA LATERAL
@@ -1348,18 +978,6 @@ st.sidebar.caption("• **Folio Tecnico:** 12336\n• **Cobertura:** 12 Lineas y
 modo_presentacion = st.sidebar.toggle("Modo Exposicion / Defensa", value=False)
 
 st.sidebar.markdown("---")
-st.sidebar.markdown("**Paleta Oficial de las 12 Lineas**")
-leyenda_html = '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px;">'
-for ln_k, cfg_k in COLORES_LINEA_12.items():
-    etq_corta = ln_k.replace("Linea ", "L")
-    leyenda_html += (
-        f'<span style="background:{cfg_k["hex"]};color:{cfg_k["texto"]};font-size:10px;'
-        f'font-weight:700;padding:2px 6px;border-radius:4px;">{etq_corta}</span>'
-    )
-leyenda_html += "</div>"
-st.sidebar.markdown(leyenda_html, unsafe_allow_html=True)
-
-st.sidebar.markdown("---")
 st.sidebar.markdown("**Fuentes de Datos y Normatividad**")
 subidos = st.sidebar.file_uploader(
     "Anexar manuales o protocolos (PDF, DOCX, MD, TXT)",
@@ -1373,37 +991,19 @@ ruta_input = st.sidebar.text_input(
 )
 ruta_efectiva = resolver_ruta_csv(ruta_input)
 
-
 # ---------------------------------------------------------
 # CARGA, ENTRENAMIENTO Y CACHE DEL MODELO
 # ---------------------------------------------------------
-def _serie_respaldo_base() -> pd.DataFrame:
-    idx = pd.date_range(end=pd.Timestamp(FECHA_MIN_CAL) - pd.Timedelta(days=1), periods=30, freq="D")
-    return pd.DataFrame({"Buenavista": [25000.0] * len(idx)}, index=idx)
-
-
-@st.cache_resource(show_spinner=False)
+@st.cache_resource
 def preparar(ruta):
     t_ini = time.perf_counter()
-    if modelo is not None and extras is not None and ruta and os.path.isfile(ruta):
-        try:
-            d, sint = modelo.cargar(ruta)
-            piv = extras.pivote(d)
-            ev = extras.detectar_eventos(piv)
-            m, c, p, met = modelo.entrenar(d, excluir=extras.fechas_a_excluir(ev))
-            pr = modelo.pronosticar(m, c, p)
-            cal = extras.calibrar_cierre(piv, ev)
-            t_total = round(time.perf_counter() - t_ini, 2)
-            return p, pr, met, bool(sint), ev, cal, t_total
-        except Exception:
-            pass
-
-    p_fb = _serie_respaldo_base()
-    pr_fb = pd.DataFrame(columns=["fecha", "estacion", "pronostico", "bajo", "alto"])
-    ev_fb = pd.DataFrame(columns=["fecha", "tipo", "causa"])
-    cal_fb = {"caida_linea": 0.43, "factor_adyacente": 1.25, "factor_cercano": 1.08}
+    d, sint = modelo.cargar(ruta)
+    piv = extras.pivote(d)
+    ev = extras.detectar_eventos(piv)
+    m, c, p, met = modelo.entrenar(d, excluir=extras.fechas_a_excluir(ev))
+    pr = modelo.pronosticar(m, c, p)
     t_total = round(time.perf_counter() - t_ini, 2)
-    return p_fb, pr_fb, {}, True, ev_fb, cal_fb, t_total
+    return p, pr, met, sint, ev, extras.calibrar_cierre(piv, ev), t_total
 
 
 def aplicar_pico_extra(df_pron: pd.DataFrame, pct: int, est_objetivo: str | None = None) -> pd.DataFrame:
@@ -1411,8 +1011,8 @@ def aplicar_pico_extra(df_pron: pd.DataFrame, pct: int, est_objetivo: str | None
         return df_pron
     factor = 1.0 + (pct / 100.0)
     out = df_pron.copy()
-    if est_objetivo and "estacion" in out.columns:
-        mask = (out["estacion"] == est_objetivo) | (out["estacion"].astype(str).str.startswith(f"{est_objetivo} ("))
+    if est_objetivo:
+        mask = (out["estacion"] == est_objetivo) | (out["estacion"].str.startswith(f"{est_objetivo} ("))
     else:
         mask = pd.Series(True, index=out.index)
     for col in ["pronostico", "bajo", "alto"]:
@@ -1421,7 +1021,7 @@ def aplicar_pico_extra(df_pron: pd.DataFrame, pct: int, est_objetivo: str | None
     return out
 
 
-def grafica_con_banda(h, df_pron, color_linea: str = "#EE7C11"):
+def grafica_con_banda(h, df_pron):
     try:
         import altair as alt
         hist_df = h.rename("personas").to_frame()
@@ -1441,20 +1041,20 @@ def grafica_con_banda(h, df_pron, color_linea: str = "#EE7C11"):
 
         d = pd.concat([hist_df, pron_df], ignore_index=True)
         d["fecha"] = pd.to_datetime(d["fecha"])
-        d["etiqueta"] = d["fecha"].map(lambda x: f"{_fmt_dia_abr(x.day_of_week)} {x:%d/%m}")
+        d["etiqueta"] = d["fecha"].map(lambda x: f"{extras.ABR[x.day_of_week]} {x:%d/%m}")
         d["valor_txt"] = d["personas"].map(lambda v: f"{v:,.0f}" if pd.notna(v) else "")
 
         x = alt.X("fecha:T", title="Fecha de operacion", axis=alt.Axis(format="%a %d %b", labelAngle=-40))
 
         banda = (
             alt.Chart(pron_df.dropna(subset=["bajo", "alto"]))
-            .mark_area(opacity=0.20, color=color_linea)
+            .mark_area(opacity=0.18, color="#EE7C11")
             .encode(x="fecha:T", y=alt.Y("bajo:Q", title="Pasajeros por dia", scale=alt.Scale(zero=False)), y2="alto:Q")
         )
         base = alt.Chart(d).encode(
             x=x,
             y=alt.Y("personas:Q", title="Pasajeros por dia", scale=alt.Scale(zero=False)),
-            color=alt.Color("serie:N", title="Serie temporal", scale=alt.Scale(domain=["Historico", "Pronostico"], range=["#1E2226", color_linea]))
+            color=alt.Color("serie:N", title="Serie temporal", scale=alt.Scale(domain=["Historico", "Pronostico"], range=["#1E2226", "#EE7C11"]))
         )
         linea = base.mark_line(strokeWidth=2.6).encode(
             strokeDash=alt.StrokeDash("serie:N", legend=None, scale=alt.Scale(domain=["Historico", "Pronostico"], range=[[1, 0], [6, 3]]))
@@ -1470,25 +1070,24 @@ def grafica_con_banda(h, df_pron, color_linea: str = "#EE7C11"):
             ]
         )
         guia = alt.Chart(d).mark_rule(color="gray", opacity=0.45).encode(x="fecha:T").transform_filter(cerca)
-        st.altair_chart(alt.layer(banda, linea, zona, guia, puntos, data=d).interactive(bind_y=False), **_st_kwargs_ancho(st.altair_chart))
+        _ui_stretch(st.altair_chart, alt.layer(banda, linea, zona, guia, puntos, data=d).interactive(bind_y=False))
     except Exception:
-        st.line_chart(pd.concat([h.rename("historico"), df_pron["pronostico"].rename("pronostico")], axis=1), **_st_kwargs_ancho(st.line_chart))
+        _ui_stretch(st.line_chart, pd.concat([h.rename("historico"), df_pron["pronostico"].rename("pronostico")], axis=1))
 
 
-def grafica_comparativa(df_comp, color_principal: str = "#EE7C11"):
+def grafica_comparativa(df_comp):
     try:
         import altair as alt
         d = df_comp.reset_index().melt("fecha", var_name="estacion", value_name="personas").dropna()
         d["fecha"] = pd.to_datetime(d["fecha"])
         x = alt.X("fecha:T", title="Fecha proyectada", axis=alt.Axis(format="%a %d %b", labelAngle=-40))
-        paleta_comp = [color_principal, "#1E2226", "#0284C7", "#16A34A", "#7C3AED", "#D97706"]
         chart = (
             alt.Chart(d)
             .mark_line(point=True, strokeWidth=2.5)
             .encode(
                 x=x,
                 y=alt.Y("personas:Q", title="Afluencia pronosticada (pasajeros/dia)", scale=alt.Scale(zero=False)),
-                color=alt.Color("estacion:N", title="Estacion", scale=alt.Scale(range=paleta_comp)),
+                color=alt.Color("estacion:N", title="Estacion", scale=alt.Scale(range=["#EE7C11", "#1E2226", "#0284C7", "#16A34A", "#7C3AED"])),
                 tooltip=[
                     alt.Tooltip("fecha:T", title="Fecha", format="%d/%m/%Y"),
                     alt.Tooltip("estacion:N", title="Estacion"),
@@ -1497,15 +1096,14 @@ def grafica_comparativa(df_comp, color_principal: str = "#EE7C11"):
             )
             .interactive(bind_y=False)
         )
-        st.altair_chart(chart, **_st_kwargs_ancho(st.altair_chart))
+        _ui_stretch(st.altair_chart, chart)
     except Exception:
-        st.line_chart(df_comp, **_st_kwargs_ancho(st.line_chart))
+        _ui_stretch(st.line_chart, df_comp)
 
 
 def grafica_pastel_participacion(df_pron: pd.DataFrame, modo: str = "estaciones", linea_ref: str = "Linea B"):
     try:
         import altair as alt
-        color_ln = obtener_estilo_linea(linea_ref)["hex"]
         if modo == "tipo":
             agg = df_pron.groupby("estacion", as_index=False)["pronostico"].mean()
             agg["categoria"] = agg["estacion"].map(lambda e: tipo_estacion_red(e.split(" (")[0], linea_ref))
@@ -1524,7 +1122,7 @@ def grafica_pastel_participacion(df_pron: pd.DataFrame, modo: str = "estaciones"
 
         base = alt.Chart(df_pie).encode(
             theta=alt.Theta("valor:Q", stack=True),
-            color=alt.Color("etiqueta:N", title="Segmento", scale=alt.Scale(range=[color_ln, "#1E2226", "#0284C7", "#16A34A", "#7C3AED", "#D97706", "#9CA3AF"])),
+            color=alt.Color("etiqueta:N", title="Segmento", scale=alt.Scale(range=["#EE7C11", "#1E2226", "#0284C7", "#16A34A", "#7C3AED", "#D97706", "#9CA3AF"])),
             tooltip=[
                 alt.Tooltip("etiqueta:N", title="Segmento"),
                 alt.Tooltip("valor:Q", title="Afluencia prom.", format=",.0f"),
@@ -1535,7 +1133,7 @@ def grafica_pastel_participacion(df_pron: pd.DataFrame, modo: str = "estaciones"
         etiquetas = base.mark_text(radius=135, size=11, fontWeight="bold", color="#1F2937").encode(
             text=alt.condition(alt.datum.pct >= 5, "pct_txt:N", alt.value(""))
         )
-        st.altair_chart(pastel + etiquetas, **_st_kwargs_ancho(st.altair_chart))
+        _ui_stretch(st.altair_chart, pastel + etiquetas)
     except Exception:
         pass
 
@@ -1560,7 +1158,7 @@ def construir_df_simulacion_cierre(
     f_cer = float(cal_cfg.get("factor_cercano", 1.08))
     h_eff = hora_ref or dt.datetime.now().time().replace(second=0, microsecond=0)
 
-    i_min, i_max = sorted([orden_est.index(est_a), orden_est.index(est_b)])
+    i_min, i_max = _rango_indices_tramo(orden_est, est_a, est_b)
     idx_ini = max(0, i_min - 2)
     idx_fin = min(len(orden_est) - 1, i_max + 2)
     ventana_est = orden_est[idx_ini:idx_fin + 1]
@@ -1586,7 +1184,7 @@ def construir_df_simulacion_cierre(
     return pd.DataFrame(filas)
 
 
-def grafica_simulador_cierre(df_sim: pd.DataFrame, orden_est: list[str], color_linea: str = "#EE7C11"):
+def grafica_simulador_cierre(df_sim: pd.DataFrame, orden_est: list[str]):
     try:
         import altair as alt
         d_melt = df_sim.melt("Estacion", value_vars=["Base", "Simulado"], var_name="Escenario", value_name="Pasajeros")
@@ -1597,7 +1195,7 @@ def grafica_simulador_cierre(df_sim: pd.DataFrame, orden_est: list[str], color_l
             .encode(
                 x=alt.X("Estacion:N", title="Estacion de la linea", sort=orden_presente, axis=alt.Axis(labelAngle=-35)),
                 y=alt.Y("Pasajeros:Q", title="Afluencia estimada (pasajeros/dia)"),
-                color=alt.Color("Escenario:N", title="Escenario", scale=alt.Scale(domain=["Base", "Simulado"], range=["#1E2226", color_linea])),
+                color=alt.Color("Escenario:N", title="Escenario", scale=alt.Scale(domain=["Base", "Simulado"], range=["#1E2226", "#EE7C11"])),
                 xOffset="Escenario:N",
                 tooltip=[
                     alt.Tooltip("Estacion:N", title="Estacion"),
@@ -1607,9 +1205,9 @@ def grafica_simulador_cierre(df_sim: pd.DataFrame, orden_est: list[str], color_l
             )
             .properties(height=360)
         )
-        st.altair_chart(chart, **_st_kwargs_ancho(st.altair_chart))
+        _ui_stretch(st.altair_chart, chart)
     except Exception:
-        st.bar_chart(df_sim.set_index("Estacion")[["Base", "Simulado"]], **_st_kwargs_ancho(st.bar_chart))
+        _ui_stretch(st.bar_chart, df_sim.set_index("Estacion")[["Base", "Simulado"]])
 
 
 p_base, pr_base_raw, met, sint, ev, cal_base, t_prep = preparar(ruta_efectiva)
@@ -1634,64 +1232,60 @@ pr = aplicar_pico_extra(pr_raw, pico_extra_pct, estacion_pico)
 pr_vista = pr
 orden_vista = orden
 
-al = calcular_alertas_seguras(p, pr, pd_ / 100, pm_ / 100)
-sem = calcular_semaforo_seguro(p, pr, pd_ / 100, pm_ / 100)
-sem_base = calcular_semaforo_seguro(p, pr_raw, 0.90, 0.25)
+al = modelo.alertas(p, pr, pd_ / 100, pm_ / 100)
+sem = extras.semaforo(p, pr, pd_ / 100, pm_ / 100)
+sem_base = extras.semaforo(p, pr_raw, 0.90, 0.25)
 
 
 @st.cache_resource(show_spinner=False)
 def crear_asistente(firma, archivos):
-    try:
-        return Asistente(archivos=archivos)
-    except Exception:
-        return Asistente(archivos=[])
+    return Asistente(archivos=archivos)
 
 
 arch = [(f.name, f.getvalue()) for f in subidos or []]
 asis = crear_asistente(tuple((n, len(b)) for n, b in arch), arch)
 
 if not modo_presentacion:
-    nombres_repo = getattr(asis, "nombres", None) or []
-    st.sidebar.caption(f"**Repositorio activo:** {', '.join(nombres_repo) if nombres_repo else 'Base normativa docs/'}")
+    st.sidebar.caption(f"**Repositorio activo:** {', '.join(asis.nombres) or 'Base normativa docs/'}")
     st.sidebar.caption(f"**Origen de series:** {'BASE DE DATOS METRO.csv' if not sint else 'Serie calibrada de respaldo'}")
     st.sidebar.caption(f"**Tiempo de compilacion:** {t_prep} s")
 
-if st.sidebar.button("Cerrar sesión", **_st_kwargs_ancho(st.sidebar.button)):
+if _ui_stretch(st.sidebar.button, "Cerrar sesión"):
     st.session_state["autenticado"] = False
     st.rerun()
 
 if modo_presentacion:
     st.markdown(
-        '<div class="banner-presentacion">'
+        '<div style="background:#1E2226;color:#FFFFFF;border-left:5px solid #EE7C11;'
+        'padding:10px 16px;border-radius:6px;margin-bottom:10px;font-size:12.5px;">'
         '<strong>🎯 MODO EXPOSICIÓN / DEFENSA ACTIVO:</strong> Vista enfocada en presentación de resultados, '
         'indicadores clave y toma de decisiones (avisos técnicos de depuración ocultos).'
         '</div>',
         unsafe_allow_html=True
     )
 elif sint:
-    st.info("ℹ️ **Aviso de Fuente de Datos:** Operando con serie calibrada de respaldo (BASE DE DATOS METRO.csv no detectado en el entorno).")
-
+    st.info("ℹ️ **Aviso de Fuente de Datos:** No se detecto el CSV en la ruta configurada; operando con serie calibrada de respaldo.")
 
 # ---------------------------------------------------------
 # INDICADORES CLAVE DE DESEMPENO
 # ---------------------------------------------------------
 afluencia_diaria_linea = pr_vista.groupby("fecha")["pronostico"].sum()
-prom_diario_linea = float(afluencia_diaria_linea.mean()) if not afluencia_diaria_linea.empty else 0.0
-fecha_pico = afluencia_diaria_linea.idxmax() if not afluencia_diaria_linea.empty else pd.Timestamp(f_act_red)
-val_pico = float(afluencia_diaria_linea.max()) if not afluencia_diaria_linea.empty else 0.0
+prom_diario_linea = afluencia_diaria_linea.mean()
+fecha_pico = afluencia_diaria_linea.idxmax()
+val_pico = afluencia_diaria_linea.max()
 
 prom_por_est = pr_vista.groupby("estacion")["pronostico"].mean().sort_values(ascending=False)
-est_max = prom_por_est.index[0] if not prom_por_est.empty else "Sin estacion"
-est_max_val = float(prom_por_est.iloc[0]) if not prom_por_est.empty else 0.0
+est_max = prom_por_est.index[0]
+est_max_val = float(prom_por_est.iloc[0])
 linea_de_est_max = (
     pr_vista[pr_vista["estacion"] == est_max]["linea"].iloc[0]
     if "linea" in pr_vista.columns and not pr_vista[pr_vista["estacion"] == est_max].empty
     else linea_trabajo
 )
 
-sem_vista = sem[sem["estacion"].isin(orden_vista)] if not sem.empty else sem
-total_alertas_dos = int((sem_vista["dosificacion"] == "Si").sum()) if not sem_vista.empty else 0
-dias_horizonte = int(pr_vista["fecha"].nunique()) if not pr_vista.empty else 28
+sem_vista = sem[sem["estacion"].isin(orden_vista)]
+total_alertas_dos = int((sem_vista["dosificacion"] == "Si").sum())
+dias_horizonte = pr_vista["fecha"].nunique()
 
 kpi1, kpi2, kpi3, kpi4, kpi5 = st.columns(5)
 kpi1.metric("Afluencia Diaria Prom.", f"{prom_diario_linea:,.0f} pas.", f"{linea_trabajo} • {dias_horizonte}d")
@@ -1700,20 +1294,19 @@ kpi3.metric("Estacion Mayor Afluencia", est_max, f"{linea_de_est_max} • {est_m
 kpi4.metric(f"Alertas Dosificacion (P{pd_})", f"{total_alertas_dos} eventos", f"{len(orden_vista)} estaciones")
 kpi5.metric("Fecha / Hora Sim.", f"{f_act_red:%d/%m/%Y}", f"{h_act_red:%H:%M}")
 
-top_dos_est = sem_vista[sem_vista["dosificacion"] == "Si"]["estacion"].value_counts().head(3).index.tolist() if not sem_vista.empty else []
+top_dos_est = sem_vista[sem_vista["dosificacion"] == "Si"]["estacion"].value_counts().head(3).index.tolist()
 txt_dos = f"Priorizar dosificacion en **{', '.join(top_dos_est)}**." if top_dos_est else "Sin saturaciones criticas por encima del umbral configurado."
-ventanas_opt = int(sem_vista["mantenimiento"].str.startswith("🟢").sum()) if not sem_vista.empty else 0
-sem_base_v = sem_base[sem_base["estacion"].isin(orden_vista)] if not sem_base.empty else sem_base
-ventanas_base = int(sem_base_v["mantenimiento"].str.startswith("🟢").sum()) if not sem_base_v.empty else 0
-dos_base = int((sem_base_v["dosificacion"] == "Si").sum()) if not sem_base_v.empty else 0
-dia_pico_fmt = f"{_fmt_dia_abr(pd.Timestamp(fecha_pico).day_of_week)} {pd.Timestamp(fecha_pico):%d/%m/%Y}"
+ventanas_opt = int(sem_vista["mantenimiento"].str.startswith("🟢").sum())
+ventanas_base = int(sem_base[sem_base["estacion"].isin(orden_vista)]["mantenimiento"].str.startswith("🟢").sum())
+dos_base = int((sem_base[sem_base["estacion"].isin(orden_vista)]["dosificacion"] == "Si").sum())
+dia_pico_fmt = f"{extras.ABR[pd.Timestamp(fecha_pico).day_of_week]} {pd.Timestamp(fecha_pico):%d/%m/%Y}"
 
 detalle_base_sintesis = "" if modo_presentacion else (
     f" <em>(vs. {dos_base} alertas de dosificacion y {ventanas_base} ventanas verdes bajo referencia base P90/25%)</em>"
 )
 
 st.markdown(
-    f'<div class="banner-info">'
+    f'<div style="background:#FFFFFF;border:1px solid #E2E8F0;border-left:5px solid #0284C7;border-radius:6px;padding:12px 16px;margin:10px 0 12px 0;font-size:13px;color:#1F2937;">'
     f'<strong>📋 Sintesis Operativa ({linea_trabajo}):</strong> El pico maximo de demanda se proyecta para el <strong>{dia_pico_fmt}</strong> ({val_pico:,.0f} pasajeros), liderado por <strong>{est_max}</strong> ({linea_de_est_max}). '
     f'{txt_dos} Se identifican <strong>{ventanas_opt}</strong> ventanas estacion-dia optimas (🟢) para mantenimiento preventivo'
     f'{detalle_base_sintesis}.'
@@ -1724,7 +1317,7 @@ st.markdown(
 
 def rango_fechas(valor):
     v = list(valor) if isinstance(valor, (tuple, list)) else [valor]
-    return pd.Timestamp(v[0]), pd.Timestamp(v[-1])
+    return pd.Timestamp(v[0]).normalize(), pd.Timestamp(v[-1]).normalize()
 
 
 # ---------------------------------------------------------
@@ -1741,21 +1334,20 @@ t1, t2, t3, t4, t5, t6, t7 = st.tabs([
 ])
 
 with t1:
-    lista_lineas_12 = list(RED_12_LINEAS.keys())
-    idx_lin_t1 = lista_lineas_12.index(linea_trabajo) if linea_trabajo in lista_lineas_12 else 0
-    linea_actual_t1 = st.session_state.get("lin_t1", lista_lineas_12[idx_lin_t1])
-
-    render_section_header(
-        "Modelado Predictivo de Demanda por Linea y Estacion",
-        "Al elegir una linea se selecciona automaticamente su estacion con mayor afluencia; al elegir la estacion puedes seleccionar la fecha de consulta.",
-        linea_nom=linea_actual_t1
+    st.markdown(
+        '<div class="section-card">'
+        '<div class="section-title">Modelado Predictivo de Demanda por Linea y Estacion</div>'
+        '<div class="section-sub">Al elegir una linea se selecciona automaticamente su estacion con mayor afluencia; al elegir la estacion puedes seleccionar la fecha de consulta.</div>'
+        '</div>',
+        unsafe_allow_html=True
     )
 
+    lista_lineas_12 = list(RED_12_LINEAS.keys())
+    idx_lin_t1 = lista_lineas_12.index(linea_trabajo) if linea_trabajo in lista_lineas_12 else 0
     c_lin1, s1, s2 = st.columns([1.2, 1, 1])
     linea_t1 = c_lin1.selectbox("Linea del Metro", lista_lineas_12, index=idx_lin_t1, key="lin_t1")
     nh = s1.slider("Ventana historica (dias)", 7, 120, 30, key="nh_pron")
     npn = s2.slider("Horizonte de pronostico (dias)", 7, 90, 28, key="np_pron")
-    color_t1 = obtener_estilo_linea(linea_t1)["hex"]
 
     p_t1, pr_t1, orden_t1, _, f_eff_t1, h_eff_t1 = construir_red_12_lineas(
         p_base, pr_base_raw, ev, cal_base, linea_t1, fecha_red, hora_red, False, npn, dias_hist=nh
@@ -1784,7 +1376,7 @@ with t1:
     )
 
     fe = pr_t1[pr_t1.estacion == est].set_index("fecha").head(npn)
-    grafica_con_banda(p_t1[est].tail(nh), fe, color_linea=color_t1)
+    grafica_con_banda(p_t1[est].tail(nh), fe)
     st.caption(
         f"Estacion con mayor afluencia en **{linea_t1}**: **{est_mas_afluencia_t1}** ({ranking_t1.iloc[0]:,.0f} pas./dia) • "
         f"Fecha elegida para **{est}**: **{dia_cal:%d/%m/%Y}**"
@@ -1818,7 +1410,7 @@ with t1:
 
     c_met1.metric(f"Demanda Estimada ({est})", f"{p_val_c:,.0f} pas.", f"Fecha: {dia_cal:%d/%m/%Y}")
     c_met2.metric("Banda de Confianza (80%)", f"{b_val_c:,.0f} - {a_val_c:,.0f}", "Limite inferior / superior")
-    c_met3.metric(f"Vs. {_fmt_dia_abr(dow_sel).capitalize()} Prom.", f"{delta_dia_pct:+.1f}%", f"Umbral P{pd_}: {pct_umbral:.0f}%")
+    c_met3.metric(f"Vs. {extras.ABR[dow_sel].capitalize()} Prom.", f"{delta_dia_pct:+.1f}%", f"Umbral P{pd_}: {pct_umbral:.0f}%")
     c_met4.metric("Tendencia 7d vs. Prev. 7d", f"{tend_7d:+.1f}%", f"Prox 7d: {prom_prox7:,.0f} pas.")
 
     tabla = fe[["pronostico", "bajo", "alto"]].round(0).astype(int)
@@ -1827,14 +1419,14 @@ with t1:
     tabla_exp = tabla_exp.reset_index().rename(columns={"index": "Fecha", "pronostico": "Pronostico", "bajo": "Limite Inferior", "alto": "Limite Superior"})
 
     with st.expander("Ver y exportar tabla detallada de pronostico numerico", expanded=False):
-        st.dataframe(tabla_exp, **_st_kwargs_ancho(st.dataframe), hide_index=True)
+        _ui_stretch(st.dataframe, tabla_exp, hide_index=True)
 
     resumen_t1 = (
         f"Seccion: Pronostico y Comparativa | Linea: {linea_t1} | Estacion: {est}\n"
         f"Estacion con mayor afluencia en {linea_t1}: {est_mas_afluencia_t1} ({ranking_t1.iloc[0]:,.0f} pas./dia)\n"
         f"Fecha consultada: {dia_cal:%d/%m/%Y} | Demanda estimada: {p_val_c:,.0f} pas. | Banda 80%: {b_val_c:,.0f} - {a_val_c:,.0f}"
     )
-    botones_descarga_seccion("pronostico_afluencia", f"Pronostico y Afluencia - {linea_t1} ({est})", resumen_t1, fe["pronostico"], tabla_exp, incluir_grafica=True, color_hex=color_t1)
+    botones_descarga_seccion("pronostico_afluencia", f"Pronostico y Afluencia - {linea_t1} ({est})", resumen_t1, fe["pronostico"], tabla_exp, incluir_grafica=True)
 
     st.markdown("---")
     col_comp_left, col_comp_right = st.columns([1.65, 1])
@@ -1843,23 +1435,23 @@ with t1:
         est_comp = st.multiselect("Seleccione estaciones a comparar", orden_t1, default=defaults_comp, key=f"multi_est_comp_{linea_t1}")
         if est_comp:
             piv_comp = pr_t1[pr_t1["estacion"].isin(est_comp)].pivot(index="fecha", columns="estacion", values="pronostico")
-            grafica_comparativa(piv_comp, color_principal=color_t1)
+            grafica_comparativa(piv_comp)
     with col_comp_right:
         modo_pie = st.radio("Segmentacion de grafica de pastel", ["Top estaciones", "Por tipo de estacion"], horizontal=True, key="modo_pie_seg")
         grafica_pastel_participacion(pr_t1, modo="tipo" if modo_pie == "Por tipo de estacion" else "estaciones", linea_ref=linea_t1)
 
 with t2:
-    lista_lineas_t2 = list(RED_12_LINEAS.keys())
-    idx_lin_t2 = lista_lineas_t2.index(linea_trabajo) if linea_trabajo in lista_lineas_t2 else 0
-    linea_actual_t2 = st.session_state.get("lin_t2", lista_lineas_t2[idx_lin_t2])
-
-    render_section_header(
-        "Esquema Topologico Operativo y Planeacion Preventiva (12 Lineas)",
-        "Elige la linea y selecciona cualquier fecha en el calendario de inspeccion.",
-        linea_nom=linea_actual_t2,
-        mostrar_barra_linea=True
+    st.markdown(
+        '<div class="section-card">'
+        '<div class="section-title">Esquema Topologico Operativo y Planeacion Preventiva (12 Lineas)</div>'
+        '<div class="section-sub">Elige la linea y selecciona cualquier fecha en el calendario de inspeccion.</div>'
+        '<div class="corridor-bar"></div>'
+        '</div>',
+        unsafe_allow_html=True
     )
 
+    lista_lineas_t2 = list(RED_12_LINEAS.keys())
+    idx_lin_t2 = lista_lineas_t2.index(linea_trabajo) if linea_trabajo in lista_lineas_t2 else 0
     c_t2_l, c_t2_d = st.columns([1.1, 1.4])
     linea_t2 = c_t2_l.selectbox("Linea a inspeccionar", lista_lineas_t2, index=idx_lin_t2, key="lin_t2")
     dia_topo = c_t2_d.date_input(
@@ -1870,18 +1462,21 @@ with t2:
         format="DD/MM/YYYY",
         key="dia_topo_cal"
     )
-    color_t2 = obtener_estilo_linea(linea_t2)["hex"]
 
     p_t2, pr_t2, orden_t2, _, _, _ = construir_red_12_lineas(p_base, pr_base_raw, ev, cal_base, linea_t2, dia_topo, hora_red, False, 28)
     pr_t2 = aplicar_pico_extra(pr_t2, pico_extra_pct, estacion_pico)
-    sem_t2 = calcular_semaforo_seguro(p_t2, pr_t2, pd_ / 100, pm_ / 100)
+    sem_t2 = extras.semaforo(p_t2, pr_t2, pd_ / 100, pm_ / 100)
 
-    sem_dia = sem_t2[sem_t2.fecha == pd.Timestamp(dia_topo)].set_index("estacion")
-    pr_dia = pr_t2[pr_t2.fecha == pd.Timestamp(dia_topo)].set_index("estacion")
+    sem_t2_fechas = pd.to_datetime(sem_t2["fecha"], errors="coerce").dt.normalize()
+    pr_t2_fechas = pd.to_datetime(pr_t2["fecha"], errors="coerce").dt.normalize()
+    dia_topo_ts = pd.Timestamp(dia_topo).normalize()
+
+    sem_dia = sem_t2[sem_t2_fechas == dia_topo_ts].set_index("estacion")
+    pr_dia = pr_t2[pr_t2_fechas == dia_topo_ts].set_index("estacion")
 
     def _fmt_fecha_corta(ts_val) -> str:
         t = pd.Timestamp(ts_val)
-        return f"{_fmt_dia_abr(t.day_of_week)} {t:%d/%m}"
+        return f"{extras.ABR[t.day_of_week]} {t:%d/%m}"
 
     sem_t2_c = sem_t2.copy()
     sem_t2_c["estado_m"] = sem_t2_c["mantenimiento"].astype(str).str[0]
@@ -1903,25 +1498,25 @@ with t2:
 
     st.markdown(
         f'<div class="section-card">'
-        f'<div class="section-title" style="border-left-color:{color_t2};">Criterio Operativo de Mantenimiento y Dosificacion ({linea_t2} • {dia_topo:%d/%m/%Y})</div>'
-        f'<div class="maint-grid">'
-        f'<div class="maint-box" style="background:#F0FDF4;border:1px solid #BBF7D0;border-left:4px solid #16A34A;">'
-        f'<div class="maint-box-title" style="color:#166534;">🟢 SI HACER MANTENIMIENTO (Dias valle)</div>'
+        f'<div class="section-title">Criterio Operativo de Mantenimiento y Dosificacion ({linea_t2} • {dia_topo:%d/%m/%Y})</div>'
+        f'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-top:10px;font-size:12.5px;">'
+        f'<div style="background:#F0FDF4;border:1px solid #BBF7D0;border-left:4px solid #16A34A;border-radius:6px;padding:10px;">'
+        f'<div style="font-weight:700;color:#166534;margin-bottom:4px;">🟢 SI HACER MANTENIMIENTO (Dias valle)</div>'
         f'<div><strong>Fechas favorables:</strong> {txt_dias_verde}</div>'
         f'<div style="margin-top:4px;"><strong>Hoy ({dia_topo:%d/%m}):</strong> {", ".join(est_verde_hoy) if est_verde_hoy else "Ninguna estacion en verde"}</div>'
         f'</div>'
-        f'<div class="maint-box" style="background:#FFFBEB;border:1px solid #FDE68A;border-left:4px solid #D97706;">'
-        f'<div class="maint-box-title" style="color:#92400E;">🟡 CON PRECAUCION (Demanda moderada)</div>'
+        f'<div style="background:#FFFBEB;border:1px solid #FDE68A;border-left:4px solid #D97706;border-radius:6px;padding:10px;">'
+        f'<div style="font-weight:700;color:#92400E;margin-bottom:4px;">🟡 CON PRECAUCION (Demanda moderada)</div>'
         f'<div><strong>Fechas moderadas:</strong> {txt_dias_amarillo}</div>'
         f'<div style="margin-top:4px;"><strong>Hoy ({dia_topo:%d/%m}):</strong> {", ".join(est_amarillo_hoy) if est_amarillo_hoy else "Ninguna estacion en amarillo"}</div>'
         f'</div>'
-        f'<div class="maint-box" style="background:#FEF2F2;border:1px solid #FECACA;border-left:4px solid #DC2626;">'
-        f'<div class="maint-box-title" style="color:#991B1B;">🔴 NO HACER MANTENIMIENTO (Alta carga)</div>'
+        f'<div style="background:#FEF2F2;border:1px solid #FECACA;border-left:4px solid #DC2626;border-radius:6px;padding:10px;">'
+        f'<div style="font-weight:700;color:#991B1B;margin-bottom:4px;">🔴 NO HACER MANTENIMIENTO (Alta carga)</div>'
         f'<div><strong>Fechas restringidas:</strong> {txt_dias_rojo}</div>'
         f'<div style="margin-top:4px;"><strong>Hoy ({dia_topo:%d/%m}):</strong> {", ".join(est_rojo_hoy) if est_rojo_hoy else "Ninguna estacion en rojo"}</div>'
         f'</div>'
-        f'<div class="maint-box" style="background:#FFF7ED;border:1px solid #FED7AA;border-left:4px solid #EE7C11;">'
-        f'<div class="maint-box-title" style="color:#9A3412;">! DOSIFICACION (Percentil P{pd_})</div>'
+        f'<div style="background:#FFF7ED;border:1px solid #FED7AA;border-left:4px solid #EE7C11;border-radius:6px;padding:10px;">'
+        f'<div style="font-weight:700;color:#9A3412;margin-bottom:4px;">! DOSIFICACION (Percentil P{pd_})</div>'
         f'<div><strong>Fechas con alerta:</strong> {txt_dias_dosif}</div>'
         f'<div style="margin-top:4px;"><strong>Hoy ({dia_topo:%d/%m}):</strong> {", ".join(est_dosif_hoy) if est_dosif_hoy else "Sin dosificacion requerida hoy"}</div>'
         f'</div>'
@@ -1943,25 +1538,17 @@ with t2:
                 icono = estado_m[0] if estado_m else "🟡"
                 borde_color = "#16A34A" if icono == "🟢" else ("#DC2626" if icono == "🔴" else "#D97706")
                 extra_dos = " • ! DOSIF" if dosif == "Si" else ""
-                conns_list = obtener_conexiones_lista(est_n, linea_t2)
+                conn_txt = obtener_conexion_red(est_n, linea_t2)
                 cat_n = tipo_estacion_red(est_n, linea_t2)
-                badge_html = '<span class="badge-conn">CORRESP</span>' if conns_list else ('<span class="badge-term">TERMINAL</span>' if cat_n == "TERMINAL" else "")
-                if conns_list:
-                    pills_conn = "".join(
-                        f'<span class="conn-pill" style="background:{obtener_estilo_linea(ln_c)["hex"]};'
-                        f'color:{obtener_estilo_linea(ln_c)["texto"]};">{ln_c.replace("Linea ", "L")}</span>'
-                        for ln_c in conns_list
-                    )
-                    conn_html = f'<div class="conn-badges-wrap">🚇 {pills_conn}</div>'
-                else:
-                    conn_html = ""
+                badge_html = '<span class="badge-conn">CORRESP</span>' if conn_txt else ('<span class="badge-term">TERMINAL</span>' if cat_n == "TERMINAL" else "")
+                conn_html = f'<div class="conn-line">🚇 {conn_txt}</div>' if conn_txt else ""
                 with cols_ui[j]:
                     st.markdown(
-                        f'<div class="station-card" style="border-left:4px solid {borde_color};">'
-                        f'<div class="station-card-header">'
+                        f'<div style="background:#FFFFFF;border:1px solid #CBD5E1;border-left:4px solid {borde_color};border-radius:6px;padding:8px 10px;margin-bottom:8px;">'
+                        f'<div style="display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:12px;color:#111827;">'
                         f'<span>{idx_e:02d}. {est_n}{badge_html}</span><span>{icono}</span>'
                         f'</div>'
-                        f'<div class="station-card-meta">{dem_est:,.0f} pas.{extra_dos}</div>'
+                        f'<div style="font-size:11px;color:#4B5563;margin-top:3px;">{dem_est:,.0f} pas.{extra_dos}</div>'
                         f'{conn_html}'
                         f'</div>',
                         unsafe_allow_html=True
@@ -1993,24 +1580,23 @@ with t2:
         f"  - Estaciones con alerta de dosificacion en la fecha: {', '.join(est_dosif_hoy) or 'Ninguna'}"
     )
     serie_t2_graf = df_t2_exp.set_index("Estacion")["Afluencia Est"]
-    botones_descarga_seccion("esquema_mantenimiento", f"Esquema y Mantenimiento - {linea_t2} ({dia_topo:%d/%m/%Y})", resumen_t2, serie_t2_graf, df_t2_exp, incluir_grafica=True, color_hex=color_t2)
+    botones_descarga_seccion("esquema_mantenimiento", f"Esquema y Mantenimiento - {linea_t2} ({dia_topo:%d/%m/%Y})", resumen_t2, serie_t2_graf, df_t2_exp, incluir_grafica=True)
 
 with t3:
-    lista_lineas_3 = list(RED_12_LINEAS.keys())
-    idx_lin_3 = lista_lineas_3.index(linea_trabajo) if linea_trabajo in lista_lineas_3 else 0
-    linea_actual_t3 = st.session_state.get("bit_lin_3", lista_lineas_3[idx_lin_3])
-
-    render_section_header(
-        "Bitacora Historica y Calendario de Fechas Festivas / Eventos por Linea y Estacion",
-        "Consulta fechas festivas, feriados, puentes y eventos operativos desglosados por linea y estacion de la red.",
-        linea_nom=linea_actual_t3
+    st.markdown(
+        '<div class="section-card">'
+        '<div class="section-title">Bitacora Historica y Calendario de Fechas Festivas / Eventos por Linea y Estacion</div>'
+        '<div class="section-sub">Consulta fechas festivas, feriados, puentes y eventos operativos desglosados por linea y estacion de la red.</div>'
+        '</div>',
+        unsafe_allow_html=True
     )
 
+    lista_lineas_3 = list(RED_12_LINEAS.keys())
+    idx_lin_3 = lista_lineas_3.index(linea_trabajo) if linea_trabajo in lista_lineas_3 else 0
     c3_l, c3_e, c3_t = st.columns([1.1, 1.3, 1.2])
     linea_t3 = c3_l.selectbox("Linea del Metro", lista_lineas_3, index=idx_lin_3, key="bit_lin_3")
     opciones_est_3 = ["Todas las Estaciones"] + RED_12_LINEAS[linea_t3]
     est_t3 = c3_e.selectbox("Estacion", opciones_est_3, index=0, key=f"bit_est_3_{linea_t3}")
-    color_t3 = obtener_estilo_linea(linea_t3)["hex"]
 
     df_ev_le = construir_bitacora_linea_estacion(linea_t3, est_t3, ev)
     tipos_disp = ["Todos"] + sorted(df_ev_le["tipo"].dropna().unique().tolist()) if not df_ev_le.empty else ["Todos"]
@@ -2022,9 +1608,9 @@ with t3:
 
     if df_ev_most is None or df_ev_most.empty:
         st.info("No se registraron eventos o fechas festivas con los filtros seleccionados.")
-        botones_descarga_seccion("bitacora_eventos", f"Bitacora de Eventos - {linea_t3}", "Sin eventos registrados para el filtro seleccionado.", pd.Series(dtype=float), None, incluir_grafica=True, color_hex=color_t3)
+        botones_descarga_seccion("bitacora_eventos", f"Bitacora de Eventos - {linea_t3}", "Sin eventos registrados para el filtro seleccionado.", pd.Series(dtype=float), None, incluir_grafica=True)
     else:
-        st.dataframe(df_ev_most, **_st_kwargs_ancho(st.dataframe), hide_index=True)
+        _ui_stretch(st.dataframe, df_ev_most, hide_index=True)
         serie_ev = df_ev_most.set_index("fecha")["impacto_pct"] if "impacto_pct" in df_ev_most.columns else pd.Series(dtype=float)
         etiqueta_t3 = f"{linea_t3} - {est_t3}" if est_t3 != "Todas las Estaciones" else linea_t3
         resumen_t3 = (
@@ -2033,23 +1619,21 @@ with t3:
             f"Total de fechas festivas / eventos listados: {len(df_ev_most)}\n"
             "Objetivo: Identificar fechas festivas, puentes y eventos atipicos por linea y estacion para planeacion operativa."
         )
-        botones_descarga_seccion("bitacora_eventos", f"Bitacora de Eventos - {etiqueta_t3}", resumen_t3, serie_ev, df_ev_most, incluir_grafica=True, color_hex=color_t3)
+        botones_descarga_seccion("bitacora_eventos", f"Bitacora de Eventos - {etiqueta_t3}", resumen_t3, serie_ev, df_ev_most, incluir_grafica=True)
 
 escenario = None
 with t4:
+    st.markdown(
+        '<div class="section-card">'
+        '<div class="section-title">Simulador de Redistribucion de Demanda ante Suspension de Tramo (12 Lineas)</div>'
+        '<div class="section-sub">Selecciona la linea, el tramo a suspender y el rango de fechas (de qué fecha a qué fecha será la intervención).</div>'
+        '</div>',
+        unsafe_allow_html=True
+    )
     lista_lineas_4 = list(RED_12_LINEAS.keys())
     idx_lin_4 = lista_lineas_4.index(linea_trabajo) if linea_trabajo in lista_lineas_4 else 0
-    linea_actual_t4 = st.session_state.get("sim_lin_4", lista_lineas_4[idx_lin_4])
-
-    render_section_header(
-        "Simulador de Redistribucion de Demanda ante Suspension de Tramo (12 Lineas)",
-        "Selecciona la linea, el tramo a suspender y el rango de fechas (de qué fecha a qué fecha será la intervención).",
-        linea_nom=linea_actual_t4
-    )
-
     c_l4, a, b, f = st.columns([1.05, 1.15, 1.15, 1.45])
     linea_sim_c = c_l4.selectbox("Linea del Metro", lista_lineas_4, index=idx_lin_4, key="sim_lin_4")
-    color_t4 = obtener_estilo_linea(linea_sim_c)["hex"]
     p_c4, pr_c4, orden_c4, cal_c4, _, _ = construir_red_12_lineas(p_base, pr_base_raw, ev, cal_base, linea_sim_c, fecha_red, hora_red, modo_tr_global, 28)
     pr_c4 = aplicar_pico_extra(pr_c4, pico_extra_pct, estacion_pico)
     i1 = a.selectbox("Estacion inicial del tramo cerrado", orden_c4, index=0, key=f"sim_ini_{linea_sim_c}")
@@ -2074,19 +1658,22 @@ with t4:
         st.markdown(lista_cierre_md(s, i1, i2, f_ini_sim, f_fin_sim, cal_c4, linea_nom=linea_sim_c))
     df_sim_graf = construir_df_simulacion_cierre(pr_c4, orden_c4, i1, i2, f_ini_sim, f_fin_sim, cal_c4, linea_nom=linea_sim_c, hora_ref=h_act_red, pr_base=pr_base_raw)
     if not df_sim_graf.empty:
-        grafica_simulador_cierre(df_sim_graf, orden_c4, color_linea=color_t4)
+        grafica_simulador_cierre(df_sim_graf, orden_c4)
         resumen_t4 = (
             "=== SIMULACION DE CIERRE DE TRAMO ===\n"
             f"Linea: {linea_sim_c} | Periodo de intervencion: {_fmt_rango_fechas(f_ini_sim, f_fin_sim)}\n"
             f"{txt}\n"
             f"Factores de redistribucion aplicados: Adyacentes x{s['factor_adyacente']:.2f} | Cercanas x{s['factor_cercano']:.2f}"
         )
-        botones_descarga_seccion("simulador_cierres", f"Simulador de Cierre - {linea_sim_c} ({f_ini_sim:%d/%m/%Y} a {f_fin_sim:%d/%m/%Y})", resumen_t4, df_sim_graf.set_index("Estacion"), df_sim_graf, incluir_grafica=True, color_hex=color_t4)
+        botones_descarga_seccion("simulador_cierres", f"Simulador de Cierre - {linea_sim_c} ({f_ini_sim:%d/%m/%Y} a {f_fin_sim:%d/%m/%Y})", resumen_t4, df_sim_graf.set_index("Estacion"), df_sim_graf, incluir_grafica=True)
 
 with t5:
-    render_section_header(
-        "Asistente Hibrido de Consulta Normativa y Analitica Operativa",
-        "Recuperacion fiel de protocolos de actuacion del STC Metro e interrogacion directa sobre indicadores operativos."
+    st.markdown(
+        '<div class="section-card">'
+        '<div class="section-title">Asistente Hibrido de Consulta Normativa y Analitica Operativa</div>'
+        '<div class="section-sub">Recuperacion fiel de protocolos de actuacion del STC Metro e interrogacion directa sobre indicadores operativos.</div>'
+        '</div>',
+        unsafe_allow_html=True
     )
 
     ejemplos = [
@@ -2106,7 +1693,7 @@ with t5:
 
     bc = st.columns(3)
     for i, ej in enumerate(ejemplos):
-        if bc[i % 3].button(ej, key=f"ej{i}", **_st_kwargs_ancho(st.button)):
+        if _ui_stretch(bc[i % 3].button, ej, key=f"ej{i}"):
             st.session_state["pend"] = ej
 
     q = st.chat_input("Formule una consulta sobre protocolos STC o indicadores de estaciones...", key="chat_q") or st.session_state.pop("pend", None)
@@ -2137,39 +1724,37 @@ with t5:
             "inundaciones, emergencia medica, tipos de cierre) y consultar indicadores operativos de demanda, mantenimiento y dosificacion."
         )
 
-    nombres_repo_t5 = getattr(asis, "nombres", None) or []
     resumen_t5 = (
         "=== CONTEXTO DE CONSULTA ===\n"
         f"Linea activa: {linea_trabajo} | Estacion activa: {estacion_activa} | Fecha/Hora: {f_act_red:%d/%m/%Y} {h_act_red:%H:%M}\n"
         f"Umbrales activos: Dosificacion P{pd_} | Mantenimiento {pm_}% | Pico Extraordinario +{pico_extra_pct}%\n"
-        f"Fuentes documentales activas: {', '.join(nombres_repo_t5) if nombres_repo_t5 else 'Base normativa docs/'}\n\n"
+        f"Fuentes documentales activas: {', '.join(asis.nombres) or 'Base normativa docs/'}\n\n"
         "=== REGISTRO DETALLADO DE INTERACCIONES ===\n"
         f"{cuerpo_t5}"
     )
     botones_descarga_seccion("asistente_protocolario", "Asistente Protocolario - Informe de Consultas y Normativa", resumen_t5, None, None, incluir_grafica=False)
 
 with t6:
-    lista_lineas_6 = list(RED_12_LINEAS.keys())
-    idx_lin_6 = lista_lineas_6.index(linea_trabajo) if linea_trabajo in lista_lineas_6 else 0
-    linea_actual_t6 = st.session_state.get("rep_lin_6", lista_lineas_6[idx_lin_6])
-
-    render_section_header(
-        "Generacion Automatizada de Dictamen y Reporte Ejecutivo",
-        "Compilacion estructurada de pronosticos, matriz de mantenimiento y simulacion de cierres por linea y estacion.",
-        linea_nom=linea_actual_t6
+    st.markdown(
+        '<div class="section-card">'
+        '<div class="section-title">Generacion Automatizada de Dictamen y Reporte Ejecutivo</div>'
+        '<div class="section-sub">Compilacion estructurada de pronosticos, matriz de mantenimiento y simulacion de cierres por linea y estacion.</div>'
+        '</div>',
+        unsafe_allow_html=True
     )
 
+    lista_lineas_6 = list(RED_12_LINEAS.keys())
+    idx_lin_6 = lista_lineas_6.index(linea_trabajo) if linea_trabajo in lista_lineas_6 else 0
     c6_l, c6_e, c6_f, c6_chk = st.columns([1.1, 1.3, 1.3, 1.1])
     linea_t6 = c6_l.selectbox("Linea del Metro", lista_lineas_6, index=idx_lin_6, key="rep_lin_6")
     opciones_est_6 = ["Todas las Estaciones"] + RED_12_LINEAS[linea_t6]
     est_t6 = c6_e.selectbox("Estacion especifica", opciones_est_6, index=0, key=f"rep_est_6_{linea_t6}")
-    color_t6 = obtener_estilo_linea(linea_t6)["hex"]
 
     p_t6, pr_t6, orden_t6, _, _, _ = construir_red_12_lineas(
         p_base, pr_base_raw, ev, cal_base, linea_t6, fecha_red, hora_red, modo_tr_global, 28
     )
     pr_t6 = aplicar_pico_extra(pr_t6, pico_extra_pct, estacion_pico)
-    sem_t6 = calcular_semaforo_seguro(p_t6, pr_t6, pd_ / 100, pm_ / 100)
+    sem_t6 = extras.semaforo(p_t6, pr_t6, pd_ / 100, pm_ / 100)
 
     if est_t6 != "Todas las Estaciones":
         pr_rep = pr_t6[pr_t6["estacion"] == est_t6].copy()
@@ -2178,7 +1763,10 @@ with t6:
         pr_rep = pr_t6.copy()
         sem_rep = sem_t6.copy()
 
-    f0_i, f1_i = pr_rep.fecha.min().date(), pr_rep.fecha.max().date()
+    pr_rep_fechas = pd.to_datetime(pr_rep["fecha"], errors="coerce").dt.normalize()
+    sem_rep_fechas = pd.to_datetime(sem_rep["fecha"], errors="coerce").dt.normalize()
+
+    f0_i, f1_i = pr_rep_fechas.min().date(), pr_rep_fechas.max().date()
     rgi = c6_f.date_input(
         "Periodo del dictamen ejecutivo",
         (f0_i, min(f1_i, f0_i + dt.timedelta(days=13))),
@@ -2195,11 +1783,11 @@ with t6:
     )
     i0, i1 = rango_fechas(rgi)
 
-    pr_periodo = pr_rep[(pr_rep["fecha"] >= i0) & (pr_rep["fecha"] <= i1)].copy()
+    pr_periodo = pr_rep[(pr_rep_fechas >= i0) & (pr_rep_fechas <= i1)].copy()
     if pr_periodo.empty:
         pr_periodo = pr_rep.copy()
 
-    sem_periodo = sem_rep[(sem_rep["fecha"] >= i0) & (sem_rep["fecha"] <= i1)].copy()
+    sem_periodo = sem_rep[(sem_rep_fechas >= i0) & (sem_rep_fechas <= i1)].copy()
     if sem_periodo.empty:
         sem_periodo = sem_rep.copy()
 
@@ -2207,7 +1795,7 @@ with t6:
     prom_diario_rep = float(afluencia_diaria_rep.mean()) if not afluencia_diaria_rep.empty else 0.0
     fecha_pico_rep = afluencia_diaria_rep.idxmax() if not afluencia_diaria_rep.empty else i0
     val_pico_rep = float(afluencia_diaria_rep.max()) if not afluencia_diaria_rep.empty else 0.0
-    dia_pico_rep_fmt = f"{_fmt_dia_abr(pd.Timestamp(fecha_pico_rep).day_of_week)} {pd.Timestamp(fecha_pico_rep):%d/%m/%Y}"
+    dia_pico_rep_fmt = f"{extras.ABR[pd.Timestamp(fecha_pico_rep).day_of_week]} {pd.Timestamp(fecha_pico_rep):%d/%m/%Y}"
 
     prom_por_est_rep = pr_periodo.groupby("estacion")["pronostico"].mean().sort_values(ascending=False)
     est_max_rep = prom_por_est_rep.index[0] if not prom_por_est_rep.empty else est_t6
@@ -2237,7 +1825,7 @@ with t6:
 
     nota_dictamen = (
         "=== 1. IDENTIFICACION DEL DICTAMEN ===\n"
-        f"Linea evaluada: {linea_t6} ({obtener_estilo_linea(linea_t6)['nombre']}) | Estacion de referencia: {est_t6}\n"
+        f"Linea evaluada: {linea_t6} | Estacion de referencia: {est_t6}\n"
         f"Periodo del dictamen: {i0:%d/%m/%Y} al {i1:%d/%m/%Y} | Fecha/Hora simulacion: {f_act_red:%d/%m/%Y} {h_act_red:%H:%M}\n"
         f"Parametros de control: Dosificacion P{pd_} | Mantenimiento {pm_}% | Pico Extraordinario +{pico_extra_pct}%\n\n"
         "=== 2. INDICADORES CLAVE DE DEMANDA Y OPERACION ===\n"
@@ -2266,12 +1854,15 @@ with t6:
 
     st.code(nota_dictamen, language="text")
     etiqueta_rep_6 = f"{linea_t6} - {est_t6}" if est_t6 != "Todas las Estaciones" else linea_t6
-    botones_descarga_seccion("reporte_ejecutivo", f"Reporte Ejecutivo Operativo - {etiqueta_rep_6}", nota_dictamen, None, tabla_t6_det, incluir_grafica=False, color_hex=color_t6)
+    botones_descarga_seccion("reporte_ejecutivo", f"Reporte Ejecutivo Operativo - {etiqueta_rep_6}", nota_dictamen, None, tabla_t6_det, incluir_grafica=False)
 
 with t7:
-    render_section_header(
-        "Ficha Tecnica Ejecutiva, Arquitectura del Proyecto y Auditoria (Red 12 Lineas)",
-        "Documentacion integral del proposito operativo, estructura modular, codigos de referencia y cobertura de las 12 lineas."
+    st.markdown(
+        '<div class="section-card">'
+        '<div class="section-title">Ficha Tecnica Ejecutiva, Arquitectura del Proyecto y Auditoria (Red 12 Lineas)</div>'
+        '<div class="section-sub">Documentacion integral del proposito operativo, estructura modular, codigos de referencia y cobertura de las 12 lineas.</div>'
+        '</div>',
+        unsafe_allow_html=True
     )
 
     para_que_sirve_txt = (
@@ -2285,53 +1876,103 @@ with t7:
     como_esta_estructurado_txt = (
         "El proyecto esta organizado de forma modular para separar la interfaz operativa, el modelado predictivo, las reglas "
         "de semaforica/cierre y la consulta normativa:\n"
-        "• app.py: Interfaz principal en Streamlit, panel de control lateral, paleta oficial de las 12 lineas, construccion de la red, visualizaciones "
+        "• app.py: Interfaz principal en Streamlit, panel de control lateral, construccion de la red de 12 lineas, visualizaciones "
         "(series con banda de confianza, comparativas, pastel, esquemas topologicos y simulador) y exportacion a .docx y .pdf.\n"
         "• modelo.py: Carga de datos historicos, entrenamiento y generacion de pronosticos con bandas de incertidumbre y calculo de alertas.\n"
-        "• extras.py: Pivoteo de series, deteccion de fechas festivas/eventos atipicos, semaforica de mantenimiento y calibracion de cierres.\n"
-        "• asistente.py y consultas.py: Recuperacion de protocolos operativos y consulta analitica de indicadores por estacion/linea."
+        "• extras.py: Pivoteo de series, deteccion de eventos atipicos, calibracion de cierres, semaforo de mantenimiento/dosificacion y formatos de fecha.\n"
+        "• asistente.py y consultas.py: Motor de recuperacion de protocolos normativos y consultor analitico sobre indicadores y escenarios.\n"
+        "• BASE DE DATOS METRO.csv y repositorios documentales (docs/ o archivos anexados): Insumos historicos de afluencia y normatividad operativa."
+    )
+
+    codigos_referencia_txt = (
+        "• Folio Tecnico del Sistema: 12336\n"
+        "• Claves de Modulos Operativos (T1–T7): T1 Pronostico y Comparativa | T2 Esquema y Mantenimiento | T3 Bitacora de Eventos | "
+        "T4 Simulador de Cierres | T5 Asistente Protocolario | T6 Reporte Ejecutivo | T7 Ficha Tecnica y Auditoria\n"
+        "• Codigos de Estado de Mantenimiento: 🟢 (Optimo / Dias valle) | 🟡 (Precaucion / Demanda moderada) | 🔴 (Restringido / Alta carga)\n"
+        "• Codigo de Dosificacion: ! DOSIF (dosificacion='Si' al superar percentil anual configurado pd_, por defecto P90; ventana valle pm_, por defecto 25%)\n"
+        "• Codigos de Tipologia de Estacion: TERMINAL | CORRESPONDENCIA | PASO (con pesos operativos PESOS_LINEA_12 de 0.65 a 1.25 y factores horarios FACTORES_HORA_12)\n"
+        "• Formatos Administrativos / Academicos Vinculados: ITGAM-AC-004-07, ITGAM-AC-004-08, ITGAM-AC-004-09, ITGAM-AC-004-10 (Residencia Profesional ITGAM)"
     )
 
     st.markdown(
         f'<div class="section-card">'
-        f'<div class="section-title">Propósito Operativo del Sistema</div>'
-        f'<div class="section-body-pre">{para_que_sirve_txt}</div>'
+        f'<div class="section-title">1. Para Que Sirve el Proyecto en General</div>'
+        f'<div class="section-sub">{para_que_sirve_txt}</div>'
         f'</div>'
         f'<div class="section-card">'
-        f'<div class="section-title">Arquitectura Modular del Proyecto</div>'
-        f'<div class="section-body-pre">{como_esta_estructurado_txt}</div>'
+        f'<div class="section-title">2. Como Esta Estructurado el Proyecto</div>'
+        f'<div class="section-sub" style="white-space:pre-line;">{como_esta_estructurado_txt}</div>'
+        f'</div>'
+        f'<div class="section-card">'
+        f'<div class="section-title">3. Codigos, Claves y Parametros de Referencia Tecnica</div>'
+        f'<div class="section-sub" style="white-space:pre-line;">{codigos_referencia_txt}</div>'
         f'</div>',
         unsafe_allow_html=True
     )
 
-    filas_cobertura = []
-    for ln_k, ests_k in RED_12_LINEAS.items():
-        cfg_k = obtener_estilo_linea(ln_k)
-        corresp_k = sum(1 for e_k in ests_k if obtener_conexion_red(e_k, ln_k))
-        filas_cobertura.append({
-            "Línea": ln_k,
-            "Color oficial": cfg_k["nombre"],
-            "Estaciones": len(ests_k),
-            "Correspondencias": corresp_k,
-            "Peso base": PESOS_LINEA_12.get(ln_k, 1.0)
-        })
-    df_cob = pd.DataFrame(filas_cobertura)
-    st.dataframe(df_cob, **_st_kwargs_ancho(st.dataframe), hide_index=True)
+    total_est_red = sum(len(v) for v in RED_12_LINEAS.values())
+    ad1, ad2, ad3, ad4 = st.columns(4)
+    ad1.metric("Lineas Cubiertas", "12 Lineas", "Lineas 1 a 9, A, B y 12")
+    ad2.metric("Total Estaciones Red", f"{total_est_red} registros", "Con correspondencias")
+    ad3.metric("Fecha Base Operativa", "02/08/2026", "Calendario y tiempo real")
+    ad4.metric("Tiempo de Compilacion", f"{t_prep} s", "Cache activo en memoria")
+
+    df_resumen_12 = pd.DataFrame([
+        {
+            "Linea": ln,
+            "Total Estaciones": len(ests),
+            "Terminal Origen": ests[0],
+            "Terminal Destino": ests[-1],
+            "Peso Operativo": float(PESOS_LINEA_12.get(ln, 1.0))
+        }
+        for ln, ests in RED_12_LINEAS.items()
+    ])
+
+    def _color_peso_operativo(val):
+        try:
+            v = float(val)
+        except (TypeError, ValueError):
+            return ""
+        if v >= 1.10:
+            return "background-color: #FEE2E2; color: #991B1B; font-weight: 700;"
+        if v >= 0.85:
+            return "background-color: #FEF3C7; color: #92400E; font-weight: 700;"
+        return "background-color: #DCFCE7; color: #166534; font-weight: 700;"
+
+    estilo_resumen_12 = (
+        df_resumen_12.style
+        .map(_color_peso_operativo, subset=["Peso Operativo"])
+        .format({"Peso Operativo": "{:.2f}"})
+    )
+
+    _ui_stretch(st.dataframe, estilo_resumen_12, hide_index=True)
+    st.caption(
+        "Semáforo de Peso Operativo (multiplicador de escala por línea): "
+        "🔴 **Rojo (≥ 1.10):** Mayor peso / alta demanda (Líneas 1, 2, 3 y 12) • "
+        "🟡 **Amarillo (0.85 – 1.09):** Peso medio (Líneas 5, 7, 8, 9, A y B) • "
+        "🟢 **Verde (< 0.85):** Menor afluencia relativa (Líneas 4 y 6)."
+    )
 
     resumen_t7 = (
-        "=== FICHA TECNICA Y AUDITORIA (FOLIO 12336) ===\n"
+        "=== 1. PARA QUE SIRVE EL PROYECTO ===\n"
         f"{para_que_sirve_txt}\n\n"
+        "=== 2. ESTRUCTURA DEL PROYECTO ===\n"
         f"{como_esta_estructurado_txt}\n\n"
-        f"Total de lineas cubiertas: {len(RED_12_LINEAS)} | Total de registros estacion-linea: {sum(len(v) for v in RED_12_LINEAS.values())}\n"
-        f"Modulos locales cargados: {_MODULOS_LOCALES_OK} | Modo respaldo sintetico: {sint} | Tiempo de preparacion: {t_prep} s"
+        "=== 3. CODIGOS Y PARAMETROS TECNICOS ===\n"
+        f"{codigos_referencia_txt}\n\n"
+        "=== 4. AUDITORIA DE COBERTURA ===\n"
+        f"Folio: 12336 | Cobertura: 12 Lineas ({total_est_red} registros de estacion) | "
+        f"Origen de datos: {'BASE DE DATOS METRO.csv' if not sint else 'Serie calibrada de respaldo'} | Tiempo de compilacion: {t_prep} s"
     )
-    botones_descarga_seccion("ficha_tecnica_auditoria", "Ficha Tecnica y Auditoria - STC Metro (12 Lineas)", resumen_t7, None, df_cob, incluir_grafica=False)
+    botones_descarga_seccion("ficha_tecnica", "Ficha Tecnica Ejecutiva y Auditoria - Red 12 Lineas", resumen_t7, None, df_resumen_12, incluir_grafica=False)
 
-
+# ---------------------------------------------------------
+# PIE DE PAGINA INSTITUCIONAL
+# ---------------------------------------------------------
 st.markdown(
-    '<div class="footer-bar">'
-    '<span>STC Metro • Sistema de Inteligencia Operativa y Apoyo a la Decision (Red 12 Lineas)</span>'
-    '<span>Folio Tecnico: 12336 • Residencia Profesional</span>'
+    '<div style="margin-top:28px;padding-top:12px;border-top:1px solid #D1D5DB;display:flex;justify-content:space-between;font-size:11px;color:#6B7280;">'
+    '<span><strong>Sistema de Transporte Colectivo Metro</strong> • COORDINACION DE DISEÑO Y PROGRAMACION DE SISTEMAS — Red 12 Lineas</span>'
+    '<span>Prototipo de Residencia Profesional • Ingenieria en Tecnologias de la Informacion y Comunicaciones</span>'
     '</div>',
     unsafe_allow_html=True
 )

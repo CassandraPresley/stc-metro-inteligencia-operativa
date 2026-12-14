@@ -3,12 +3,13 @@ import hmac
 import inspect
 import io
 import os
+import re
 import time
 import pandas as pd
 import streamlit as st
 
 # ---------------------------------------------------------
-# CONFIGURACION DE PAGINA (DEBE IR ANTES DE OTROS ST.*)
+# CONFIGURACION DE PAGINA (SIEMPRE AL INICIO)
 # ---------------------------------------------------------
 st.set_page_config(
     page_title="STC Metro | Sistema de Inteligencia Operativa - Red 12 Lineas",
@@ -19,7 +20,6 @@ st.set_page_config(
 
 
 def _st_kwargs_ancho(func, usar_ancho: bool = True) -> dict:
-    """Adapta use_container_width / width según la versión de Streamlit."""
     if not usar_ancho:
         return {}
     try:
@@ -31,6 +31,23 @@ def _st_kwargs_ancho(func, usar_ancho: bool = True) -> dict:
     except Exception:
         pass
     return {}
+
+
+def _limpiar_emojis_pdf(texto: str) -> str:
+    mapa = {
+        "🟢": "[VERDE/OPTIMO]",
+        "🟡": "[AMARILLO/PRECAUCION]",
+        "🔴": "[ROJO/RESTRINGIDO]",
+        "🚇": "[METRO]",
+        "📄": "[DOCX]",
+        "📕": "[PDF]",
+        "🎯": "[MODO]",
+        "ℹ️": "[INFO]",
+        "📋": "[SINTESIS]",
+    }
+    for k, v in mapa.items():
+        texto = texto.replace(k, v)
+    return re.sub(r"[^\x00-\x7F\u00C0-\u024F\u2013\u2014•°±×÷%.,:;!?()\[\]/\-+\n\r\t ]", "", texto)
 
 
 # Importaciones locales tolerantes a fallos en entorno cloud
@@ -90,6 +107,19 @@ def _fmt_dia_nombre(dow: int) -> str:
     return DIAS_ES[dow % 7]
 
 
+def _obtener_credenciales() -> tuple[str, str]:
+    user_ok = "ADMINISTRADOR"
+    pass_ok = "STC@2026"
+    try:
+        if "auth" in st.secrets:
+            auth_cfg = st.secrets["auth"]
+            user_ok = str(auth_cfg.get("usuario", user_ok))
+            pass_ok = str(auth_cfg.get("password", pass_ok))
+    except Exception:
+        pass
+    return user_ok, pass_ok
+
+
 def verificar_acceso() -> bool:
     if st.session_state.get("autenticado"):
         return True
@@ -102,16 +132,7 @@ def verificar_acceso() -> bool:
             entrar = st.form_submit_button("Iniciar sesión", **_st_kwargs_ancho(st.form_submit_button))
 
         if entrar:
-            user_ok = "ADMINISTRADOR"
-            pass_ok = "STC@2026"
-            try:
-                auth_cfg = st.secrets.get("auth", {})
-                if auth_cfg:
-                    user_ok = str(auth_cfg.get("usuario", user_ok))
-                    pass_ok = str(auth_cfg.get("password", pass_ok))
-            except Exception:
-                pass
-
+            user_ok, pass_ok = _obtener_credenciales()
             if hmac.compare_digest(usuario_in.strip(), user_ok) and hmac.compare_digest(pass_in, pass_ok):
                 st.session_state["autenticado"] = True
                 st.rerun()
@@ -509,7 +530,8 @@ def _construir_red_12_lineas_cached(
         for f_idx in idx_hist:
             dow = f_idx.day_of_week
             f_dia = 0.63 if dow == 6 else (0.79 if dow == 5 else 1.03)
-            onda = 0.94 + 0.12 * ((f_idx.dayofyear + pos_i * 3) % 7) / 6.0
+            doy = int(getattr(f_idx, "day_of_year", f_idx.dayofyear))
+            onda = 0.94 + 0.12 * ((doy + pos_i * 3) % 7) / 6.0
             serie_vals.append(round(base_val * f_dia * onda, 0))
         p_dict[col_nom] = pd.Series(serie_vals, index=idx_hist)
 
@@ -763,7 +785,7 @@ def lista_cierre_md(sim_dict: dict, est_a: str, est_b: str, fecha_inicio: dt.dat
 
 
 # ---------------------------------------------------------
-# GENERADOR DE INFORMES PROFESIONALES EN WORD (.DOCX) Y PDF (.PDF)
+# GENERADOR DE INFORMES EN WORD (.DOCX) Y PDF (.PDF)
 # ---------------------------------------------------------
 @st.cache_data(show_spinner=False)
 def _render_grafica_png_cached(
@@ -775,6 +797,8 @@ def _render_grafica_png_cached(
     color_hex: str = "#EE7C11"
 ) -> bytes | None:
     try:
+        import matplotlib
+        matplotlib.use("Agg")
         import matplotlib.pyplot as plt
     except Exception:
         return None
@@ -796,7 +820,7 @@ def _render_grafica_png_cached(
     else:
         ax.text(0.5, 0.5, "Sin serie numerica para graficar", ha="center", va="center", fontsize=10)
 
-    ax.set_title(titulo, fontsize=10, fontweight="bold", color="#1E2226")
+    ax.set_title(_limpiar_emojis_pdf(titulo), fontsize=10, fontweight="bold", color="#1E2226")
     ax.grid(True, linestyle="--", alpha=0.35)
     fig.tight_layout()
     buf = io.BytesIO()
@@ -886,18 +910,22 @@ def generar_docx_con_grafica(titulo: str, resumen: str, tabla_data: tuple, png_b
 @st.cache_data(show_spinner=False)
 def generar_pdf_con_grafica(titulo: str, resumen: str, tabla_data: tuple, png_bytes: bytes | None) -> bytes:
     try:
+        import matplotlib
+        matplotlib.use("Agg")
         import matplotlib.pyplot as plt
         from matplotlib.backends.backend_pdf import PdfPages
         from PIL import Image
 
+        titulo_pdf = _limpiar_emojis_pdf(titulo)
+        resumen_pdf = _limpiar_emojis_pdf(resumen)
+        lineas_res = [ln for ln in resumen_pdf.splitlines() if ln.strip()]
+        tiene_tabla = bool(tabla_data and len(tabla_data) == 2 and tabla_data[0] and tabla_data[1])
+
         pdf_buf = io.BytesIO()
         with PdfPages(pdf_buf) as pdf:
-            lineas_res = [ln for ln in resumen.splitlines() if ln.strip()]
-            tiene_tabla = bool(tabla_data and len(tabla_data) == 2 and tabla_data[0] and tabla_data[1])
-
             fig = plt.figure(figsize=(8.27, 11.69), dpi=120)
-            fig.text(0.06, 0.96, "STC METRO • SISTEMA DE INTELIGENCIA OPERATIVA (RED 12 LINEAS) • FOLIO 12336", fontsize=8.5, fontweight="bold", color="#EE7C11")
-            fig.text(0.06, 0.935, titulo, fontsize=12.5, fontweight="bold", color="#1E2226")
+            fig.text(0.06, 0.96, "STC METRO - SISTEMA DE INTELIGENCIA OPERATIVA (RED 12 LINEAS) - FOLIO 12336", fontsize=8.5, fontweight="bold", color="#EE7C11")
+            fig.text(0.06, 0.935, titulo_pdf, fontsize=12.5, fontweight="bold", color="#1E2226")
             fig.text(0.06, 0.915, f"Fecha de emision: {dt.datetime.now():%d/%m/%Y %H:%M}", fontsize=8, color="#4B5563")
 
             if png_bytes:
@@ -909,9 +937,11 @@ def generar_pdf_con_grafica(titulo: str, resumen: str, tabla_data: tuple, png_by
                 ax_img.axis("off")
                 if tiene_tabla:
                     cols, rows = tabla_data
+                    cols_c = [_limpiar_emojis_pdf(c) for c in cols]
+                    rows_c = [[_limpiar_emojis_pdf(v) for v in r] for r in rows[:14]]
                     ax_tbl = fig.add_axes([0.06, 0.05, 0.88, 0.34])
                     ax_tbl.axis("off")
-                    tbl = ax_tbl.table(cellText=[list(r) for r in rows[:14]], colLabels=list(cols), loc="center", cellLoc="left")
+                    tbl = ax_tbl.table(cellText=rows_c, colLabels=cols_c, loc="center", cellLoc="left")
                     tbl.auto_set_font_size(False)
                     tbl.set_fontsize(7)
                     tbl.scale(1, 1.2)
@@ -922,9 +952,11 @@ def generar_pdf_con_grafica(titulo: str, resumen: str, tabla_data: tuple, png_by
 
                 if tiene_tabla:
                     cols, rows = tabla_data
+                    cols_c = [_limpiar_emojis_pdf(c) for c in cols]
+                    rows_c = [[_limpiar_emojis_pdf(v) for v in r] for r in rows[:16]]
                     ax_tbl = fig.add_axes([0.06, 0.05, 0.88, 0.38])
                     ax_tbl.axis("off")
-                    tbl = ax_tbl.table(cellText=[list(r) for r in rows[:16]], colLabels=list(cols), loc="center", cellLoc="left")
+                    tbl = ax_tbl.table(cellText=rows_c, colLabels=cols_c, loc="center", cellLoc="left")
                     tbl.auto_set_font_size(False)
                     tbl.set_fontsize(7.2)
                     tbl.scale(1, 1.2)
@@ -933,7 +965,7 @@ def generar_pdf_con_grafica(titulo: str, resumen: str, tabla_data: tuple, png_by
                     pdf.savefig(fig)
                     plt.close(fig)
                     fig2 = plt.figure(figsize=(8.27, 11.69), dpi=120)
-                    fig2.text(0.06, 0.95, f"{titulo} (Continuacion)", fontsize=11.5, fontweight="bold", color="#1E2226")
+                    fig2.text(0.06, 0.95, f"{titulo_pdf} (Continuacion)", fontsize=11.5, fontweight="bold", color="#1E2226")
                     fig2.text(0.06, 0.90, "\n".join(lineas_res[max_lineas_p1:max_lineas_p1 + 75]), fontsize=8.2, family="monospace", color="#1F2937", va="top")
                     pdf.savefig(fig2)
                     plt.close(fig2)

@@ -24,11 +24,175 @@ def verificar_acceso() -> bool:
     if st.session_state.get("autenticado"):
         return True
 
-    _, col_centro, _ = st.columns([1, 1.4, 1])
+    st.markdown(
+        """
+        <style>
+        /* Ocultar sidebar y reducir padding superior en pantalla de acceso */
+        section[data-testid="stSidebar"] {
+            display: none !important;
+        }
+        .stApp {
+            background: radial-gradient(circle at top right, #FFF7ED 0%, #F4F6F9 48%, #E5E7EB 100%);
+            font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
+        }
+        .block-container {
+            padding-top: 2.2rem !important;
+            padding-bottom: 2rem !important;
+            max-width: 1120px;
+        }
+
+        /* Cabecera institucional de acceso */
+        .login-banner {
+            background: linear-gradient(135deg, #1E2226 0%, #15181C 68%, #2B2118 100%);
+            color: #FFFFFF;
+            border-radius: 12px;
+            border-left: 6px solid #EE7C11;
+            border-bottom: 3px solid #EE7C11;
+            padding: 22px 26px;
+            box-shadow: 0 12px 28px rgba(17, 24, 39, 0.16);
+            margin-bottom: 20px;
+        }
+        .login-pill {
+            display: inline-block;
+            background-color: rgba(238, 124, 17, 0.16);
+            border: 1px solid rgba(238, 124, 17, 0.55);
+            color: #FDBA74;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            padding: 3px 10px;
+            border-radius: 999px;
+            margin-bottom: 8px;
+        }
+        .login-banner h1 {
+            margin: 0 0 6px 0;
+            font-size: 20px;
+            font-weight: 700;
+            color: #FFFFFF;
+            line-height: 1.25;
+        }
+        .login-banner p {
+            margin: 0;
+            font-size: 13px;
+            color: #D1D5DB;
+            line-height: 1.45;
+        }
+
+        /* Tarjeta del formulario de inicio de sesion */
+        div[data-testid="stForm"] {
+            background-color: #FFFFFF;
+            border: 1px solid #E2E8F0;
+            border-top: 5px solid #EE7C11;
+            border-radius: 12px;
+            padding: 26px 28px 24px 28px;
+            box-shadow: 0 14px 32px rgba(17, 24, 39, 0.09);
+        }
+        .login-card-header {
+            margin-bottom: 14px;
+            padding-bottom: 12px;
+            border-bottom: 1px solid #F1F5F9;
+        }
+        .login-card-title {
+            font-size: 18px;
+            font-weight: 700;
+            color: #111827;
+            margin: 0 0 3px 0;
+        }
+        .login-card-sub {
+            font-size: 12.5px;
+            color: #6B7280;
+            margin: 0;
+        }
+
+        /* Etiquetas e inputs */
+        div[data-testid="stForm"] label p {
+            font-size: 12.5px !important;
+            font-weight: 700 !important;
+            color: #1F2937 !important;
+            letter-spacing: 0.2px;
+        }
+        div[data-baseweb="input"] > div {
+            background-color: #F8FAFC !important;
+            border-radius: 8px !important;
+            border: 1px solid #CBD5E1 !important;
+        }
+        div[data-baseweb="input"] > div:focus-within {
+            background-color: #FFFFFF !important;
+            border-color: #EE7C11 !important;
+            box-shadow: 0 0 0 2px rgba(238, 124, 17, 0.22) !important;
+        }
+
+        /* Boton institucional naranja Metro */
+        div[data-testid="stFormSubmitButton"] > button {
+            background: linear-gradient(90deg, #EE7C11 0%, #D96B06 100%) !important;
+            color: #FFFFFF !important;
+            border: none !important;
+            border-bottom: 3px solid #1E2226 !important;
+            border-radius: 8px !important;
+            font-weight: 700 !important;
+            font-size: 14px !important;
+            letter-spacing: 0.4px;
+            padding: 0.62rem 1rem !important;
+            margin-top: 6px;
+            box-shadow: 0 6px 14px rgba(238, 124, 17, 0.28);
+            transition: all 0.2s ease;
+        }
+        div[data-testid="stFormSubmitButton"] > button:hover {
+            background: linear-gradient(90deg, #F58820 0%, #EE7C11 100%) !important;
+            transform: translateY(-1px);
+            box-shadow: 0 8px 18px rgba(238, 124, 17, 0.36);
+        }
+
+        .login-footer {
+            text-align: center;
+            font-size: 11.5px;
+            color: #6B7280;
+            margin-top: 16px;
+            line-height: 1.5;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    _, col_centro, _ = st.columns([0.85, 1.5, 0.85])
     with col_centro:
+        logo_path = "stc logo.jpg"
+        c_logo, c_head = st.columns([0.9, 2.3], vertical_alignment="center")
+        with c_logo:
+            if os.path.exists(logo_path):
+                st.image(logo_path, width="stretch")
+            else:
+                st.markdown(
+                    '<div style="background:linear-gradient(135deg,#EE7C11 0%,#D96B06 100%);color:#FFFFFF;'
+                    'padding:22px 14px;border-radius:12px;text-align:center;box-shadow:0 8px 20px rgba(238,124,17,0.25);">'
+                    '<div style="font-size:24px;font-weight:800;letter-spacing:1.5px;line-height:1.1;">METRO</div>'
+                    '<div style="font-size:11px;font-weight:700;letter-spacing:2px;margin-top:2px;">CDMX</div>'
+                    '<div style="font-size:9px;opacity:0.9;margin-top:6px;">STC • RED 12 LÍNEAS</div>'
+                    '</div>',
+                    unsafe_allow_html=True,
+                )
+        with c_head:
+            st.markdown(
+                '<div class="login-banner">'
+                '<div class="login-pill">Sistema de Transporte Colectivo • CDMX</div>'
+                '<h1>STC Metro · Inteligencia Operativa</h1>'
+                '<p>Pronóstico y simulación de afluencia en la Red de 12 Líneas · Folio Técnico 12336</p>'
+                '</div>',
+                unsafe_allow_html=True,
+            )
+
         with st.form("form_login"):
-            usuario_in = st.text_input("Usuario")
-            pass_in = st.text_input("Contraseña", type="password")
+            st.markdown(
+                '<div class="login-card-header">'
+                '<div class="login-card-title">🔐 Control de Acceso Institucional</div>'
+                '<div class="login-card-sub">Ingrese sus credenciales autorizadas para acceder al tablero operativo.</div>'
+                '</div>',
+                unsafe_allow_html=True,
+            )
+            usuario_in = st.text_input("Usuario", placeholder="Ingrese su usuario institucional")
+            pass_in = st.text_input("Contraseña", type="password", placeholder="••••••••")
             entrar = st.form_submit_button("Iniciar sesión", use_container_width=True)
 
         if entrar:
@@ -40,6 +204,14 @@ def verificar_acceso() -> bool:
                 st.rerun()
             else:
                 st.error("Usuario o contraseña incorrectos.")
+
+        st.markdown(
+            '<div class="login-footer">'
+            '<strong>Coordinación de Diseño y Programación de Sistemas</strong> • Dirección de Operación<br>'
+            'Uso exclusivo para análisis operativo, planeación preventiva y apoyo a la decisión.'
+            '</div>',
+            unsafe_allow_html=True,
+        )
 
     return False
 

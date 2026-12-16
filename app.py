@@ -439,41 +439,52 @@ def _construir_red_12_lineas_cached(
     p_red = pd.DataFrame(p_dict, index=idx_hist)
 
     fechas_pron = pd.date_range(start=pd.Timestamp(f_calc), periods=max(7, min(90, dias_futuro)), freq="D")
-    filas_pron = []
-    for pos_i, (ln, est_n, col_nom) in enumerate(estaciones_lista):
-        total_e = len(RED_12_LINEAS[ln])
-        pos_real = RED_12_LINEAS[ln].index(est_n)
-        for d_idx, f_p in enumerate(fechas_pron):
-            val_p, val_b, val_a, f_hora = calcular_pronostico_fecha_estacion(
-                linea_nom=ln,
-                est_nom=est_n,
-                pos_real=pos_real,
-                total_e=total_e,
-                fecha_obj=f_p.date(),
-                hora_obj=h_eff,
-                pr_base=None,
-                usar_base_linea_b=False,
-                d_idx_ref=d_idx,
-                salto_extra=pos_i
-            )
-            filas_pron.append({
-                "fecha": f_p,
-                "estacion": col_nom,
-                "estacion_limpia": est_n,
-                "linea": ln,
-                "pronostico": val_p,
-                "bajo": val_b,
-                "alto": val_a,
-                "factor_hora": f_hora,
-                "hora_sim": h_eff.strftime("%H:%M")
-            })
-
-    pr_red = pd.DataFrame(filas_pron)
     orden_red = [c for _, _, c in estaciones_lista]
+
+    paquete_ml = modelo.entrenar_ml_red(p_red, linea_default=linea_sel)
+    pr_ml = modelo.predecir_ml_red(paquete_ml, fechas_pron, orden_red, linea_sel)
+
+    if not pr_ml.empty:
+        pr_ml["factor_hora"] = round(FACTORES_HORA_12.get(h_eff.hour, 0.05) * 18.0, 2)
+        pr_ml["hora_sim"] = h_eff.strftime("%H:%M")
+        pr_red = pr_ml
+    else:
+        filas_pron = []
+        for pos_i, (ln, est_n, col_nom) in enumerate(estaciones_lista):
+            total_e = len(RED_12_LINEAS[ln])
+            pos_real = RED_12_LINEAS[ln].index(est_n)
+            for d_idx, f_p in enumerate(fechas_pron):
+                val_p, val_b, val_a, f_hora = calcular_pronostico_fecha_estacion(
+                    linea_nom=ln,
+                    est_nom=est_n,
+                    pos_real=pos_real,
+                    total_e=total_e,
+                    fecha_obj=f_p.date(),
+                    hora_obj=h_eff,
+                    pr_base=None,
+                    usar_base_linea_b=False,
+                    d_idx_ref=d_idx,
+                    salto_extra=pos_i
+                )
+                filas_pron.append({
+                    "fecha": f_p,
+                    "estacion": col_nom,
+                    "estacion_limpia": est_n,
+                    "linea": ln,
+                    "pronostico": val_p,
+                    "bajo": val_b,
+                    "alto": val_a,
+                    "factor_hora": f_hora,
+                    "hora_sim": h_eff.strftime("%H:%M")
+                })
+        pr_red = pd.DataFrame(filas_pron)
+
     cal_red = {
         "caida_linea": cal_caida,
         "factor_adyacente": cal_ady,
-        "factor_cercano": cal_cer
+        "factor_cercano": cal_cer,
+        "mae_ml": paquete_ml.get("mae"),
+        "algoritmo_ml": paquete_ml.get("algoritmo", "Reglas calibradas")
     }
     return p_red, pr_red, orden_red, cal_red
 
@@ -1076,7 +1087,7 @@ with col_txt:
         '<span style="background-color:#2D333B;color:#E5E7EB;font-size:10px;padding:3px 9px;border-radius:12px;border:1px solid #444C56;">RESIDENCIA PROFESIONAL v4.1 • RED 12 LINEAS</span>'
         '</div>'
         '<h1 style="color:#FFFFFF;margin:0 0 6px 0;font-size:21px;font-weight:700;letter-spacing:0.3px;">SISTEMA DE INTELIGENCIA OPERATIVA Y APOYO A LA DECISION — 12 LINEAS DEL METRO</h1>'
-        '<p style="color:#9CA3AF;margin:0;font-size:13px;line-height:1.4;">Pronostico por linea y estacion, calendario de consulta, esquema de mantenimiento, simulador de cierres, asistente protocolario e informes en PDF y Word.</p>'
+        '<p style="color:#9CA3AF;margin:0;font-size:13px;line-height:1.4;">Pronostico por linea y estacion con ML, calendario de consulta, esquema de mantenimiento, simulador de cierres, asistente protocolario e informes en PDF y Word.</p>'
         '</div>',
         unsafe_allow_html=True
     )
@@ -1381,6 +1392,8 @@ asis = crear_asistente(tuple((n, len(b)) for n, b in arch), arch)
 if not modo_presentacion:
     st.sidebar.caption(f"**Repositorio activo:** {', '.join(asis.nombres) or 'Base normativa docs/'}")
     st.sidebar.caption(f"**Origen de series:** {'BASE DE DATOS METRO.csv' if not sint else 'Serie calibrada de respaldo'}")
+    if cal.get("mae_ml") is not None:
+        st.sidebar.caption(f"**Modelo ML:** {cal.get('algoritmo_ml')} (MAE: {cal['mae_ml']:,.1f})")
     st.sidebar.caption(f"**Tiempo de compilacion:** {t_prep} s")
 
 if st.sidebar.button("Cerrar sesión", use_container_width=True):
@@ -1469,7 +1482,7 @@ t1, t2, t3, t4, t5, t6, t7 = st.tabs([
 with t1:
     st.markdown(
         '<div class="section-card">'
-        '<div class="section-title">Modelado Predictivo de Demanda por Linea y Estacion</div>'
+        '<div class="section-title">Modelado Predictivo de Demanda por Linea y Estacion (Machine Learning)</div>'
         '<div class="section-sub">Al elegir una linea se selecciona automaticamente su estacion con mayor afluencia; al elegir la estacion puedes seleccionar la fecha de consulta.</div>'
         '</div>',
         unsafe_allow_html=True
@@ -1482,7 +1495,7 @@ with t1:
     nh = s1.slider("Ventana historica (dias)", 7, 120, 30, key="nh_pron")
     npn = s2.slider("Horizonte de pronostico (dias)", 7, 90, 28, key="np_pron")
 
-    p_t1, pr_t1, orden_t1, _, f_eff_t1, h_eff_t1 = construir_red_12_lineas(
+    p_t1, pr_t1, orden_t1, cal_t1, f_eff_t1, h_eff_t1 = construir_red_12_lineas(
         p_base, pr_base_raw, ev, cal_base, linea_t1, fecha_red, hora_red, False, npn, dias_hist=nh
     )
     pr_t1 = aplicar_pico_extra(pr_t1, pico_extra_pct, estacion_pico)
@@ -1510,27 +1523,34 @@ with t1:
 
     fe = pr_t1[pr_t1.estacion == est].set_index("fecha").head(npn)
     grafica_con_banda(p_t1[est].tail(nh), fe)
+    mae_txt = f" • MAE validación ML: **{cal_t1['mae_ml']:,.1f}**" if cal_t1.get("mae_ml") is not None else ""
     st.caption(
         f"Estacion con mayor afluencia en **{linea_t1}**: **{est_mas_afluencia_t1}** ({ranking_t1.iloc[0]:,.0f} pas./dia) • "
-        f"Fecha elegida para **{est}**: **{dia_cal:%d/%m/%Y}**"
+        f"Fecha elegida para **{est}**: **{dia_cal:%d/%m/%Y}**{mae_txt}"
     )
 
     st.markdown("---")
     _, c_met1, c_met2, c_met3, c_met4 = st.columns([0.15, 1, 1, 1, 1])
     pos_r_t1 = estaciones_t1.index(est)
     tot_r_t1 = len(estaciones_t1)
-    p_val_c, b_val_c, a_val_c, _ = calcular_pronostico_fecha_estacion(
-        linea_nom=linea_t1,
-        est_nom=est,
-        pos_real=pos_r_t1,
-        total_e=tot_r_t1,
-        fecha_obj=dia_cal,
-        hora_obj=h_eff_t1,
-        pr_base=pr_base_raw,
-        usar_base_linea_b=False,
-        d_idx_ref=max(0, (dia_cal - FECHA_MIN_CAL).days),
-        salto_extra=pos_r_t1
-    )
+    fila_dia = fe[fe.index.date == dia_cal]
+    if not fila_dia.empty:
+        p_val_c = float(fila_dia["pronostico"].iloc[0])
+        b_val_c = float(fila_dia["bajo"].iloc[0])
+        a_val_c = float(fila_dia["alto"].iloc[0])
+    else:
+        p_val_c, b_val_c, a_val_c, _ = calcular_pronostico_fecha_estacion(
+            linea_nom=linea_t1,
+            est_nom=est,
+            pos_real=pos_r_t1,
+            total_e=tot_r_t1,
+            fecha_obj=dia_cal,
+            hora_obj=h_eff_t1,
+            pr_base=pr_base_raw,
+            usar_base_linea_b=False,
+            d_idx_ref=max(0, (dia_cal - FECHA_MIN_CAL).days),
+            salto_extra=pos_r_t1
+        )
     umbral_est = float(p_t1[est].quantile(pd_ / 100))
     pct_umbral = (p_val_c / umbral_est * 100) if umbral_est else 0.0
     serie_est = p_t1[est].dropna()
@@ -1555,7 +1575,7 @@ with t1:
         st.dataframe(tabla_exp, width="stretch", hide_index=True)
 
     resumen_t1 = (
-        f"Seccion: Pronostico y Comparativa | Linea: {linea_t1} | Estacion: {est}\n"
+        f"Seccion: Pronostico y Comparativa (ML) | Linea: {linea_t1} | Estacion: {est}\n"
         f"Estacion con mayor afluencia en {linea_t1}: {est_mas_afluencia_t1} ({ranking_t1.iloc[0]:,.0f} pas./dia)\n"
         f"Fecha consultada: {dia_cal:%d/%m/%Y} | Demanda estimada: {p_val_c:,.0f} pas. | Banda 80%: {b_val_c:,.0f} - {a_val_c:,.0f}"
     )
@@ -1993,18 +2013,19 @@ with t7:
 
     para_que_sirve_txt = (
         "Este sistema sirve como herramienta de inteligencia operativa y apoyo a la decision para la planeacion y supervision "
-        "en las 12 lineas del Metro de la CDMX. Permite anticipar la afluencia diaria y horaria por linea y estacion, "
-        "identificar ventanas favorables o restringidas para mantenimiento preventivo (🟢 / 🟡 / 🔴), detectar dias y estaciones "
+        "en las 12 lineas del Metro de la CDMX. Permite anticipar la afluencia diaria y horaria por linea y estacion mediante "
+        "Machine Learning, identificar ventanas favorables o restringidas para mantenimiento preventivo (🟢 / 🟡 / 🔴), detectar dias y estaciones "
         "que requieren dosificacion de usuarios, simular la redistribucion de pasajeros ante cierres o suspensiones de tramo, "
         "consultar protocolos oficiales de seguridad/contingencia y emitir reportes ejecutivos en Word y PDF."
     )
 
     como_esta_estructurado_txt = (
-        "El proyecto esta organizado de forma modular para separar la interfaz operativa, el modelado predictivo, las reglas "
-        "de semaforica/cierre y la consulta normativa:\n"
+        "El proyecto esta organizado de forma modular para separar la interfaz operativa, el modelado predictivo con Machine Learning, "
+        "las reglas de semaforica/cierre y la consulta normativa:\n"
         "• app.py: Interfaz principal en Streamlit, panel de control lateral, construccion de la red de 12 lineas, visualizaciones "
         "(series con banda de confianza, comparativas, pastel, esquemas topologicos y simulador) y exportacion a .docx y .pdf.\n"
-        "• modelo.py: Carga de datos historicos, entrenamiento y generacion de pronosticos con bandas de incertidumbre y calculo de alertas.\n"
+        "• modelo.py: Carga de datos historicos, entrenamiento con HistGradientBoostingRegressor (scikit-learn), generacion de pronosticos "
+        "con bandas de incertidumbre y calculo de alertas.\n"
         "• extras.py: Pivoteo de series, deteccion de eventos atipicos, calibracion de cierres, semaforo de mantenimiento/dosificacion y formatos de fecha.\n"
         "• asistente.py y consultas.py: Motor de recuperacion de protocolos normativos y consultor analitico sobre indicadores y escenarios.\n"
         "• BASE DE DATOS METRO.csv y repositorios documentales (docs/ o archivos anexados): Insumos historicos de afluencia y normatividad operativa."
@@ -2012,12 +2033,13 @@ with t7:
 
     codigos_referencia_txt = (
         "• Folio Tecnico del Sistema: 12336\n"
+        "• Modelo Predictivo ML: HistGradientBoostingRegressor (variables de calendario, rezagos lag_7/lag_14, media movil y codigos de linea/estacion)\n"
         "• Claves de Modulos Operativos (T1–T7): T1 Pronostico y Comparativa | T2 Esquema y Mantenimiento | T3 Bitacora de Eventos | "
         "T4 Simulador de Cierres | T5 Asistente Protocolario | T6 Reporte Ejecutivo | T7 Ficha Tecnica y Auditoria\n"
         "• Codigos de Estado de Mantenimiento: 🟢 (Optimo / Dias valle) | 🟡 (Precaucion / Demanda moderada) | 🔴 (Restringido / Alta carga)\n"
         "• Codigo de Dosificacion: ! DOSIF (dosificacion='Si' al superar percentil anual configurado pd_, por defecto P90; ventana valle pm_, por defecto 25%)\n"
         "• Codigos de Tipologia de Estacion: TERMINAL | CORRESPONDENCIA | PASO (con pesos operativos PESOS_LINEA_12 de 0.65 a 1.25 y factores horarios FACTORES_HORA_12)\n"
-        "• Formatos Administrativos / Academicos Vinculados: ITGAM-AC-004-07, ITGAM-AC-004-08, ITGAM-AC-004-09, ITGAM-AC-004-10 (Residencia Profesional ITGAM)"
+        "• Formatos Administrativos / Academicos Vinculados: ITGAM-AC-004-07, ITGAM-AC-004-08, ITGAM-AC-004-09, ITGAM-AC-010 (Residencia Profesional ITGAM)"
     )
 
     st.markdown(

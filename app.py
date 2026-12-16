@@ -272,6 +272,15 @@ FECHA_MIN_CAL = dt.date(2026, 8, 2)
 FECHA_MAX_CAL = dt.date(2035, 12, 31)
 
 
+def _linea_de_etiqueta(etiqueta: str, linea_respaldo: str) -> str:
+    txt = str(etiqueta)
+    if " (" in txt and txt.endswith(")"):
+        ln_extraida = txt.rsplit(" (", 1)[-1][:-1]
+        if ln_extraida in RED_12_LINEAS:
+            return ln_extraida
+    return linea_respaldo
+
+
 def obtener_conexion_red(estacion: str, linea_actual: str) -> str:
     est_limpia = estacion.split(" (")[0]
     otras = [ln for ln, ests in RED_12_LINEAS.items() if ln != linea_actual and est_limpia in ests]
@@ -323,7 +332,7 @@ def calcular_pronostico_fecha_estacion(
     dias_dif = max(0, (f_calc - FECHA_MIN_CAL).days)
     f_crec = (1.0004) ** dias_dif
     ts_p = pd.Timestamp(f_calc)
-    dow = ts_p.day_of_week
+    dow = ts_p.dayofweek
     f_dia = 0.63 if dow == 6 else (0.79 if dow == 5 else 1.03)
     f_hora = FACTORES_HORA_12.get(hora_obj.hour, 0.05) * 18.0
     f_min = 0.97 + 0.06 * (hora_obj.minute / 60.0)
@@ -346,7 +355,7 @@ def construir_bitacora_linea_estacion(linea_nom: str, estacion_sel: str = "Todas
 
     for f_str, tipo_ev, causa_ev in CALENDARIO_FESTIVOS_EVENTOS:
         f_dt = pd.Timestamp(f_str)
-        dia_nom = extras.DIAS[f_dt.day_of_week] if hasattr(extras, "DIAS") else f_dt.day_name().lower()
+        dia_nom = extras.DIAS[f_dt.dayofweek] if hasattr(extras, "DIAS") else f_dt.day_name().lower()
         firma_ev = sum(ord(ch) * (i + 1) for i, ch in enumerate(f"{linea_nom}:{f_str}:{causa_ev}"))
 
         if estacion_sel != "Todas las Estaciones":
@@ -430,7 +439,7 @@ def _construir_red_12_lineas_cached(
         base_val = _demanda_base_estacion(ln, est_n, pos_real, total_e) * (escala_linea if linea_sel == "Todas las Lineas (12 Lineas)" else 1.0)
         serie_vals = []
         for f_idx in idx_hist:
-            dow = f_idx.day_of_week
+            dow = f_idx.dayofweek
             f_dia = 0.63 if dow == 6 else (0.79 if dow == 5 else 1.03)
             onda = 0.94 + 0.12 * ((f_idx.dayofyear + pos_i * 3) % 7) / 6.0
             serie_vals.append(round(base_val * f_dia * onda, 0))
@@ -531,8 +540,8 @@ def obtener_pronostico_en_fecha(
     hora_ref: dt.time,
     pr_base: pd.DataFrame | None = None
 ) -> dict[str, float]:
-    ts_sel = pd.Timestamp(fecha_sel)
-    sub = df_pron[pd.to_datetime(df_pron["fecha"]) == ts_sel]
+    ts_sel = pd.Timestamp(fecha_sel).normalize()
+    sub = df_pron[pd.to_datetime(df_pron["fecha"]).dt.normalize() == ts_sel]
     mapa_vals: dict[str, float] = {}
     if not sub.empty and "estacion" in sub.columns:
         s_grp = sub.groupby("estacion")["pronostico"].mean()
@@ -545,9 +554,9 @@ def obtener_pronostico_en_fecha(
         for idx_e, e_col in enumerate(orden_est):
             if e_col not in mapa_vals:
                 est_limpia = e_col.split(" (")[0]
-                ln_est = linea_nom if linea_nom in RED_12_LINEAS else next(
-                    (ln for ln, ests in RED_12_LINEAS.items() if est_limpia in ests), "Linea B"
-                )
+                ln_est = _linea_de_etiqueta(e_col, linea_nom if linea_nom in RED_12_LINEAS else "Linea B")
+                if ln_est not in RED_12_LINEAS:
+                    ln_est = next((ln for ln, ests in RED_12_LINEAS.items() if est_limpia in ests), "Linea B")
                 pos_r = RED_12_LINEAS[ln_est].index(est_limpia) if est_limpia in RED_12_LINEAS.get(ln_est, []) else idx_e
                 val_p, _, _, _ = calcular_pronostico_fecha_estacion(
                     linea_nom=ln_est,
@@ -1069,7 +1078,7 @@ logo_path = "stc logo.jpg"
 
 with col_img:
     if os.path.exists(logo_path):
-        st.image(logo_path, width="stretch")
+        st.image(logo_path, use_container_width=True)
     else:
         st.markdown(
             '<div style="background-color:#EE7C11;color:white;padding:26px;border-radius:6px;text-align:center;">'
@@ -1151,12 +1160,12 @@ def preparar(ruta):
 
 
 def aplicar_pico_extra(df_pron: pd.DataFrame, pct: int, est_objetivo: str | None = None) -> pd.DataFrame:
-    if pct <= 0:
+    if pct <= 0 or df_pron is None or df_pron.empty:
         return df_pron
     factor = 1.0 + (pct / 100.0)
     out = df_pron.copy()
     if est_objetivo:
-        mask = (out["estacion"] == est_objetivo) | (out["estacion"].str.startswith(f"{est_objetivo} ("))
+        mask = (out["estacion"] == est_objetivo) | (out["estacion"].astype(str).str.startswith(f"{est_objetivo} ("))
     else:
         mask = pd.Series(True, index=out.index)
     for col in ["pronostico", "bajo", "alto"]:
@@ -1185,7 +1194,7 @@ def grafica_con_banda(h, df_pron):
 
         d = pd.concat([hist_df, pron_df], ignore_index=True)
         d["fecha"] = pd.to_datetime(d["fecha"])
-        d["etiqueta"] = d["fecha"].map(lambda x: f"{extras.ABR[x.day_of_week]} {x:%d/%m}")
+        d["etiqueta"] = d["fecha"].map(lambda x: f"{extras.ABR[x.dayofweek]} {x:%d/%m}")
         d["valor_txt"] = d["personas"].map(lambda v: f"{v:,.0f}" if pd.notna(v) else "")
 
         x = alt.X("fecha:T", title="Fecha de operacion", axis=alt.Axis(format="%a %d %b", labelAngle=-40))
@@ -1214,9 +1223,9 @@ def grafica_con_banda(h, df_pron):
             ]
         )
         guia = alt.Chart(d).mark_rule(color="gray", opacity=0.45).encode(x="fecha:T").transform_filter(cerca)
-        st.altair_chart(alt.layer(banda, linea, zona, guia, puntos, data=d).interactive(bind_y=False), width="stretch")
+        st.altair_chart(alt.layer(banda, linea, zona, guia, puntos, data=d).interactive(bind_y=False), use_container_width=True)
     except Exception:
-        st.line_chart(pd.concat([h.rename("historico"), df_pron["pronostico"].rename("pronostico")], axis=1), width="stretch")
+        st.line_chart(pd.concat([h.rename("historico"), df_pron["pronostico"].rename("pronostico")], axis=1), use_container_width=True)
 
 
 def grafica_comparativa(df_comp):
@@ -1240,9 +1249,9 @@ def grafica_comparativa(df_comp):
             )
             .interactive(bind_y=False)
         )
-        st.altair_chart(chart, width="stretch")
+        st.altair_chart(chart, use_container_width=True)
     except Exception:
-        st.line_chart(df_comp, width="stretch")
+        st.line_chart(df_comp, use_container_width=True)
 
 
 def grafica_pastel_participacion(df_pron: pd.DataFrame, modo: str = "estaciones", linea_ref: str = "Linea B"):
@@ -1250,7 +1259,9 @@ def grafica_pastel_participacion(df_pron: pd.DataFrame, modo: str = "estaciones"
         import altair as alt
         if modo == "tipo":
             agg = df_pron.groupby("estacion", as_index=False)["pronostico"].mean()
-            agg["categoria"] = agg["estacion"].map(lambda e: tipo_estacion_red(e.split(" (")[0], linea_ref))
+            agg["categoria"] = agg["estacion"].map(
+                lambda e: tipo_estacion_red(str(e).split(" (")[0], _linea_de_etiqueta(str(e), linea_ref))
+            )
             df_pie = agg.groupby("categoria", as_index=False)["pronostico"].sum().rename(columns={"categoria": "etiqueta", "pronostico": "valor"})
         else:
             agg = df_pron.groupby("estacion", as_index=False)["pronostico"].mean().sort_values("pronostico", ascending=False)
@@ -1277,7 +1288,7 @@ def grafica_pastel_participacion(df_pron: pd.DataFrame, modo: str = "estaciones"
         etiquetas = base.mark_text(radius=135, size=11, fontWeight="bold", color="#1F2937").encode(
             text=alt.condition(alt.datum.pct >= 5, "pct_txt:N", alt.value(""))
         )
-        st.altair_chart(pastel + etiquetas, width="stretch")
+        st.altair_chart(pastel + etiquetas, use_container_width=True)
     except Exception:
         pass
 
@@ -1349,9 +1360,9 @@ def grafica_simulador_cierre(df_sim: pd.DataFrame, orden_est: list[str]):
             )
             .properties(height=360)
         )
-        st.altair_chart(chart, width="stretch")
+        st.altair_chart(chart, use_container_width=True)
     except Exception:
-        st.bar_chart(df_sim.set_index("Estacion")[["Base", "Simulado"]], width="stretch")
+        st.bar_chart(df_sim.set_index("Estacion")[["Base", "Simulado"]], use_container_width=True)
 
 
 p_base, pr_base_raw, met, sint, ev, cal_base, t_prep = preparar(ruta_efectiva)
@@ -1445,7 +1456,7 @@ txt_dos = f"Priorizar dosificacion en **{', '.join(top_dos_est)}**." if top_dos_
 ventanas_opt = int(sem_vista["mantenimiento"].str.startswith("🟢").sum())
 ventanas_base = int(sem_base[sem_base["estacion"].isin(orden_vista)]["mantenimiento"].str.startswith("🟢").sum())
 dos_base = int((sem_base[sem_base["estacion"].isin(orden_vista)]["dosificacion"] == "Si").sum())
-dia_pico_fmt = f"{extras.ABR[pd.Timestamp(fecha_pico).day_of_week]} {pd.Timestamp(fecha_pico):%d/%m/%Y}"
+dia_pico_fmt = f"{extras.ABR[pd.Timestamp(fecha_pico).dayofweek]} {pd.Timestamp(fecha_pico):%d/%m/%Y}"
 
 detalle_base_sintesis = "" if modo_presentacion else (
     f" <em>(vs. {dos_base} alertas de dosificacion y {ventanas_base} ventanas verdes bajo referencia base P90/25%)</em>"
@@ -1521,7 +1532,7 @@ with t1:
         key=f"dia_est_cal_{linea_t1}_{est}"
     )
 
-    fe = pr_t1[pr_t1.estacion == est].set_index("fecha").head(npn)
+    fe = pr_t1[pr_t1["estacion"] == est].set_index("fecha").head(npn)
     grafica_con_banda(p_t1[est].tail(nh), fe)
     mae_txt = f" • MAE validación ML: **{cal_t1['mae_ml']:,.1f}**" if cal_t1.get("mae_ml") is not None else ""
     st.caption(
@@ -1533,7 +1544,7 @@ with t1:
     _, c_met1, c_met2, c_met3, c_met4 = st.columns([0.15, 1, 1, 1, 1])
     pos_r_t1 = estaciones_t1.index(est)
     tot_r_t1 = len(estaciones_t1)
-    fila_dia = fe[fe.index.date == dia_cal]
+    fila_dia = fe[pd.to_datetime(fe.index).date == dia_cal]
     if not fila_dia.empty:
         p_val_c = float(fila_dia["pronostico"].iloc[0])
         b_val_c = float(fila_dia["bajo"].iloc[0])
@@ -1554,8 +1565,8 @@ with t1:
     umbral_est = float(p_t1[est].quantile(pd_ / 100))
     pct_umbral = (p_val_c / umbral_est * 100) if umbral_est else 0.0
     serie_est = p_t1[est].dropna()
-    dow_sel = pd.Timestamp(dia_cal).day_of_week
-    prom_mismo_dia = float(serie_est[serie_est.index.day_of_week == dow_sel].mean())
+    dow_sel = pd.Timestamp(dia_cal).dayofweek
+    prom_mismo_dia = float(serie_est[serie_est.index.dayofweek == dow_sel].mean())
     delta_dia_pct = ((p_val_c - prom_mismo_dia) / prom_mismo_dia * 100) if prom_mismo_dia else 0.0
     prom_ult7 = float(serie_est.tail(7).mean()) if len(serie_est) >= 7 else float(serie_est.mean())
     prom_prox7 = float(fe["pronostico"].head(7).mean())
@@ -1568,11 +1579,11 @@ with t1:
 
     tabla = fe[["pronostico", "bajo", "alto"]].round(0).astype(int)
     tabla_exp = tabla.copy()
-    tabla_exp.index = tabla_exp.index.strftime("%d/%m/%Y")
+    tabla_exp.index = pd.to_datetime(tabla_exp.index).strftime("%d/%m/%Y")
     tabla_exp = tabla_exp.reset_index().rename(columns={"index": "Fecha", "pronostico": "Pronostico", "bajo": "Limite Inferior", "alto": "Limite Superior"})
 
     with st.expander("Ver y exportar tabla detallada de pronostico numerico", expanded=False):
-        st.dataframe(tabla_exp, width="stretch", hide_index=True)
+        st.dataframe(tabla_exp, use_container_width=True, hide_index=True)
 
     resumen_t1 = (
         f"Seccion: Pronostico y Comparativa (ML) | Linea: {linea_t1} | Estacion: {est}\n"
@@ -1625,7 +1636,7 @@ with t2:
 
     def _fmt_fecha_corta(ts_val) -> str:
         t = pd.Timestamp(ts_val)
-        return f"{extras.ABR[t.day_of_week]} {t:%d/%m}"
+        return f"{extras.ABR[t.dayofweek]} {t:%d/%m}"
 
     sem_t2_c = sem_t2.copy()
     sem_t2_c["estado_m"] = sem_t2_c["mantenimiento"].astype(str).str[0]
@@ -1759,7 +1770,7 @@ with t3:
         st.info("No se registraron eventos o fechas festivas con los filtros seleccionados.")
         botones_descarga_seccion("bitacora_eventos", f"Bitacora de Eventos - {linea_t3}", "Sin eventos registrados para el filtro seleccionado.", pd.Series(dtype=float), None, incluir_grafica=True)
     else:
-        st.dataframe(df_ev_most, width="stretch", hide_index=True)
+        st.dataframe(df_ev_most, use_container_width=True, hide_index=True)
         serie_ev = df_ev_most.set_index("fecha")["impacto_pct"] if "impacto_pct" in df_ev_most.columns else pd.Series(dtype=float)
         etiqueta_t3 = f"{linea_t3} - {est_t3}" if est_t3 != "Todas las Estaciones" else linea_t3
         resumen_t3 = (
@@ -1929,11 +1940,17 @@ with t6:
     )
     i0, i1 = rango_fechas(rgi)
 
-    pr_periodo = pr_rep[(pr_rep["fecha"] >= i0) & (pr_rep["fecha"] <= i1)].copy()
+    pr_periodo = pr_rep[
+        (pd.to_datetime(pr_rep["fecha"]).dt.normalize() >= i0.normalize())
+        & (pd.to_datetime(pr_rep["fecha"]).dt.normalize() <= i1.normalize())
+    ].copy()
     if pr_periodo.empty:
         pr_periodo = pr_rep.copy()
 
-    sem_periodo = sem_rep[(sem_rep["fecha"] >= i0) & (sem_rep["fecha"] <= i1)].copy()
+    sem_periodo = sem_rep[
+        (pd.to_datetime(sem_rep["fecha"]).dt.normalize() >= i0.normalize())
+        & (pd.to_datetime(sem_rep["fecha"]).dt.normalize() <= i1.normalize())
+    ].copy()
     if sem_periodo.empty:
         sem_periodo = sem_rep.copy()
 
@@ -1941,7 +1958,7 @@ with t6:
     prom_diario_rep = float(afluencia_diaria_rep.mean()) if not afluencia_diaria_rep.empty else 0.0
     fecha_pico_rep = afluencia_diaria_rep.idxmax() if not afluencia_diaria_rep.empty else i0
     val_pico_rep = float(afluencia_diaria_rep.max()) if not afluencia_diaria_rep.empty else 0.0
-    dia_pico_rep_fmt = f"{extras.ABR[pd.Timestamp(fecha_pico_rep).day_of_week]} {pd.Timestamp(fecha_pico_rep):%d/%m/%Y}"
+    dia_pico_rep_fmt = f"{extras.ABR[pd.Timestamp(fecha_pico_rep).dayofweek]} {pd.Timestamp(fecha_pico_rep):%d/%m/%Y}"
 
     prom_por_est_rep = pr_periodo.groupby("estacion")["pronostico"].mean().sort_values(ascending=False)
     est_max_rep = prom_por_est_rep.index[0] if not prom_por_est_rep.empty else est_t6
@@ -2093,7 +2110,7 @@ with t7:
         .format({"Peso Operativo": "{:.2f}"})
     )
 
-    st.dataframe(estilo_resumen_12, width="stretch", hide_index=True)
+    st.dataframe(estilo_resumen_12, use_container_width=True, hide_index=True)
     st.caption(
         "Semáforo de Peso Operativo (multiplicador de escala por línea): "
         "🔴 **Rojo (≥ 1.10):** Mayor peso / alta demanda (Líneas 1, 2, 3 y 12) • "

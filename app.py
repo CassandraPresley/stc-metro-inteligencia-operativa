@@ -404,6 +404,45 @@ def construir_bitacora_linea_estacion(linea_nom: str, estacion_sel: str = "Todas
     return pd.DataFrame(filas)
 
 
+def _pronostico_respaldo_red(
+    estaciones_lista: list[tuple[str, str, str]],
+    fechas_pron: pd.DatetimeIndex,
+    h_eff: dt.time,
+    linea_sel: str,
+    escala_linea: float
+) -> pd.DataFrame:
+    filas_pron = []
+    for pos_i, (ln, est_n, col_nom) in enumerate(estaciones_lista):
+        total_e = len(RED_12_LINEAS[ln])
+        pos_real = RED_12_LINEAS[ln].index(est_n)
+        for d_idx, f_p in enumerate(fechas_pron):
+            val_p, val_b, val_a, f_hora = calcular_pronostico_fecha_estacion(
+                linea_nom=ln,
+                est_nom=est_n,
+                pos_real=pos_real,
+                total_e=total_e,
+                fecha_obj=f_p.date(),
+                hora_obj=h_eff,
+                pr_base=None,
+                usar_base_linea_b=False,
+                d_idx_ref=d_idx,
+                salto_extra=pos_i
+            )
+            esc = escala_linea if linea_sel == "Todas las Lineas (12 Lineas)" else 1.0
+            filas_pron.append({
+                "fecha": f_p,
+                "estacion": col_nom,
+                "estacion_limpia": est_n,
+                "linea": ln,
+                "pronostico": round(val_p * esc, 0),
+                "bajo": round(val_b * esc, 0),
+                "alto": round(val_a * esc, 0),
+                "factor_hora": f_hora,
+                "hora_sim": h_eff.strftime("%H:%M")
+            })
+    return pd.DataFrame(filas_pron)
+
+
 @st.cache_data(show_spinner=False)
 def _construir_red_12_lineas_cached(
     hist_index_tuple: tuple,
@@ -450,50 +489,35 @@ def _construir_red_12_lineas_cached(
     fechas_pron = pd.date_range(start=pd.Timestamp(f_calc), periods=max(7, min(90, dias_futuro)), freq="D")
     orden_red = [c for _, _, c in estaciones_lista]
 
-    paquete_ml = modelo.entrenar_ml_red(p_red, linea_default=linea_sel)
-    pr_ml = modelo.predecir_ml_red(paquete_ml, fechas_pron, orden_red, linea_sel)
+    fn_entrenar = getattr(modelo, "entrenar_ml_red", None)
+    fn_predecir = getattr(modelo, "predecir_ml_red", None)
 
-    if not pr_ml.empty:
+    paquete_ml = None
+    pr_ml = pd.DataFrame()
+    if callable(fn_entrenar) and callable(fn_predecir):
+        try:
+            paquete_ml = fn_entrenar(p_red, linea_default=linea_sel)
+            if paquete_ml:
+                pr_ml = fn_predecir(paquete_ml, fechas_pron, orden_red, linea_sel)
+        except Exception:
+            paquete_ml = None
+            pr_ml = pd.DataFrame()
+
+    if isinstance(pr_ml, pd.DataFrame) and not pr_ml.empty:
+        pr_ml = pr_ml.copy()
         pr_ml["factor_hora"] = round(FACTORES_HORA_12.get(h_eff.hour, 0.05) * 18.0, 2)
         pr_ml["hora_sim"] = h_eff.strftime("%H:%M")
         pr_red = pr_ml
     else:
-        filas_pron = []
-        for pos_i, (ln, est_n, col_nom) in enumerate(estaciones_lista):
-            total_e = len(RED_12_LINEAS[ln])
-            pos_real = RED_12_LINEAS[ln].index(est_n)
-            for d_idx, f_p in enumerate(fechas_pron):
-                val_p, val_b, val_a, f_hora = calcular_pronostico_fecha_estacion(
-                    linea_nom=ln,
-                    est_nom=est_n,
-                    pos_real=pos_real,
-                    total_e=total_e,
-                    fecha_obj=f_p.date(),
-                    hora_obj=h_eff,
-                    pr_base=None,
-                    usar_base_linea_b=False,
-                    d_idx_ref=d_idx,
-                    salto_extra=pos_i
-                )
-                filas_pron.append({
-                    "fecha": f_p,
-                    "estacion": col_nom,
-                    "estacion_limpia": est_n,
-                    "linea": ln,
-                    "pronostico": val_p,
-                    "bajo": val_b,
-                    "alto": val_a,
-                    "factor_hora": f_hora,
-                    "hora_sim": h_eff.strftime("%H:%M")
-                })
-        pr_red = pd.DataFrame(filas_pron)
+        paquete_ml = {"mae": None, "algoritmo": "Reglas calibradas"}
+        pr_red = _pronostico_respaldo_red(estaciones_lista, fechas_pron, h_eff, linea_sel, escala_linea)
 
     cal_red = {
         "caida_linea": cal_caida,
         "factor_adyacente": cal_ady,
         "factor_cercano": cal_cer,
-        "mae_ml": paquete_ml.get("mae"),
-        "algoritmo_ml": paquete_ml.get("algoritmo", "Reglas calibradas")
+        "mae_ml": paquete_ml.get("mae") if isinstance(paquete_ml, dict) else None,
+        "algoritmo_ml": paquete_ml.get("algoritmo", "Reglas calibradas") if isinstance(paquete_ml, dict) else "Reglas calibradas"
     }
     return p_red, pr_red, orden_red, cal_red
 
